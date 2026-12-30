@@ -153,7 +153,11 @@ class Screens(unittest.TestCase):
             self.assertEqual(c.career["stats"]["games"], 1)
             self.assertEqual(c.career["stats"]["pitching_appearances"], int(starts))
             self.assertEqual(c.career["stats"]["ab"] > 0, bats)
-            self.assertEqual(c.career["stats"]["catches"], 2 if bats else 0)
+            self.assertEqual(c.career["stats"]["catches"], len(a.fielded))
+            if bats and not starts:
+                self.assertEqual(len(a.fielded), 2)
+            if not bats:
+                self.assertFalse(a.fielded)
             self.press(ENTER, ESC)
         saved = Game().screens["careermode"].slot_data
         for d in saved:

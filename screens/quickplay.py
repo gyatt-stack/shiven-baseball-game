@@ -18,6 +18,15 @@ class QuickPlayScreen:
         )
         self.game.sound("crowd", loop=True)
 
+    def finish_league(self):
+        a = self.gameplay
+        if not a or self.game.gamedata.get("return_to") != "league" or a.recorded:
+            return
+        if not a.m.done:
+            a.m.sim()
+        self.game.screens["league"].complete(a.m.runs)
+        a.recorded = True
+
     def leave(self):
         self.game.stopcrowd()
         self.game.changescreen(self.game.gamedata.get("return_to", "teamselect"))
@@ -31,27 +40,25 @@ class QuickPlayScreen:
         options = ["RESUME", "SIM HALF INNING", "SIM TO FINAL"]
         if a.m.side == 1 and not a.two and a.mode != "MANAGER" and a.state == "READY":
             options += ["CALL BULLPEN"]
-        return options + ["EXIT GAME"]
+        return options + (
+            ["SIM & EXIT • RESULT COUNTS"]
+            if self.game.gamedata.get("return_to") == "league"
+            else ["EXIT GAME"]
+        )
 
     def handleevent(self, e):
         a = self.gameplay
         if not a or a.done:
             return
-        if a.mode == "MANAGER" and e.type != p.KEYDOWN:
-            return
-        if (
-            e.type == p.MOUSEMOTION
-            and not a.paused
-            and not a.two
-            and a.state in ("READY", "PITCH", "WINDUP")
-        ):
-            v = a.aim if a.batting else a.target
-            if a.batting or a.state == "READY":
-                v.update(max(-140, min(140, e.pos[0] - 640)), max(-145, min(145, e.pos[1] - 446)))
-            return
-        if e.type == p.MOUSEBUTTONDOWN and e.button == 1 and not a.paused and not a.two:
-            a.act()
-            return
+        if e.type in (p.MOUSEMOTION, p.MOUSEBUTTONDOWN):
+            if a.paused:
+                if not a.menu_click(e, len(self.actions())):
+                    return
+                e = p.event.Event(p.KEYDOWN, key=p.K_RETURN)
+            else:
+                if a.mode != "MANAGER":
+                    a.pointer(e)
+                return
         if e.type != p.KEYDOWN:
             return
         k = e.key
@@ -65,7 +72,10 @@ class QuickPlayScreen:
             if k in ui.OK:
                 a.paused = False
                 choice = opts[a.choice]
-                if choice.startswith("EXIT"):
+                if choice.startswith("SIM & EXIT"):
+                    self.finish_league()
+                    self.leave()
+                elif choice.startswith("EXIT"):
                     self.leave()
                 elif choice == "VIEW RESULTS":
                     a.done = True
@@ -114,21 +124,30 @@ class QuickPlayScreen:
         if not a:
             return
         a.update(dt)
+        if self.game.gamedata.get("return_to") == "league" and not a.done and not a.recorded:
+            league = self.game.screens["league"]
+            if not league.state.get("in_progress") and (
+                a.pitch or a.m.history or sum(a.m.total_pitches)
+            ):
+                league.state["in_progress"] = True
+                league.persist()
+            if a.m.done:
+                self.finish_league()
         if a.done:
             self.game.stopcrowd()
             profile = self.game.profile
-            d = self.game.gamedata
             if a.solo:
                 profile["best"] = max(profile["best"], a.hr)
                 profile["highscore"] = max(profile["highscore"], a.points)
                 profile["credits"] += 1
             else:
                 won = a.m.runs[0] > a.m.runs[1]
-                if not a.two:
+                played = a.count > 0 or a.managed
+                if not a.two and played:
                     profile["record"][int(not won)] += 1
-                profile["credits"] += 1 + int(won)
-                if d.get("return_to") == "league":
-                    self.game.screens["league"].complete(a.m.runs)
+                a.reward = 1 + int(won) if played else 0
+                profile["credits"] += a.reward
+                self.finish_league()
             self.game.save()
             self.game.screens["boxscore"].reset(a)
             self.game.changescreen("boxscore")

@@ -34,3 +34,9 @@ py -3.13 main.py
 ## Scope
 
 The game uses illustrated 2D views shared by all clubs. Fly balls use a timed fielding challenge. Ground balls and most baserunning are automatic. The runner on second in extra innings, short career seasons and knockout playoff format are intentional arcade rules. Seasons simulate the other clubs’ scores from team ratings. Local VS and Friend Challenge work without a server.
+
+## Rechecking the December review
+
+Compare against `e7b6559`. Run `python -m unittest tests.test_review_findings -v` for the 20 reported cases and `python -m unittest discover -s tests` for the full suite. The interruption tests check that reopening a season counts an interrupted game once and leaves completed games alone.
+
+Run `python -m tests.measure_balance` to compare pitch locations and Manager tactics. In a 20,000-appearance Legend simulation, repeatedly aiming a fastball far outside produced zero hits and over 99% walks. This is a stress test. Check normal pitch sequences, two-player aim visibility, swing timing and defensive routes during live play as well. Headless tests cannot measure remote input lag or sound quality.

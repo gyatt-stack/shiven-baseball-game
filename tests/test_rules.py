@@ -100,7 +100,19 @@ class Baseball(unittest.TestCase):
             self.assertNotEqual(*m.runs)
             for i in (0, 1):
                 self.assertEqual(sum(m.lines[i]), m.runs[i])
-                for stat, total in [("r", m.runs[i]), ("rbi", m.runs[i]), ("h", m.hits[i])]:
+                for stat, total in [
+                    ("r", m.runs[i]),
+                    (
+                        "rbi",
+                        m.runs[i]
+                        - sum(
+                            n
+                            for _, side, _, play, n in m.history
+                            if side == i and play == "DOUBLE PLAY"
+                        ),
+                    ),
+                    ("h", m.hits[i]),
+                ]:
                     self.assertEqual(sum(r[stat] for r in m.stats[i]), total)
                 self.assertTrue(all(row["h"] <= row["ab"] for row in m.stats[i]))
 

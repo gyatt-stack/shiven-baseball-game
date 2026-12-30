@@ -31,6 +31,10 @@ class FlyBall:
     def progress(self):
         return min(1, self.elapsed / self.duration)
 
+    @property
+    def depth(self):
+        return clamp((360 - self.target.y) / 235, 0, 1)
+
     def dive_for_ball(self):
         if self.progress >= 0.6 and not self.attempted:
             self.attempted = True
@@ -59,7 +63,7 @@ class FlyBall:
             return self.player.distance_to(self.target) < self.radius + (28 if self.dive else 0)
         return None
 
-    def draw(self, surface, runners):
+    def draw(self, surface, runners, club):
         park.overhead(
             surface,
             park.BASES[0],
@@ -69,6 +73,7 @@ class FlyBall:
             runners,
             self.actors,
             self.position,
+            club=club,
         )
         if self.progress < 1:
             in_range = self.player.distance_to(self.target) < self.radius

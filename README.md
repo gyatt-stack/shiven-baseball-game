@@ -4,6 +4,17 @@ Shiven’s baseball game for Python and pygame-ce. Take the Seattle Sea Dragons 
 
 ![The main menu with Shiven Storm at Dragon Harbor Park](docs/home.webp)
 
+## Play in GitHub Codespaces
+
+Close any running game. In a new terminal at the project root, run
+
+```bash
+git pull --ff-only
+bash play.sh
+```
+
+Open the printed Codespaces link and enter the temporary password from the terminal. If needed, open the **Ports** tab, find the printed web port (usually 6080), leave it **Private**, open its forwarded address and choose **vnc.html → Connect**. Click inside the game for keyboard controls. Leave the terminal running. The remote display is silent.
+
 ## Play on Windows
 
 [Download the game ZIP](https://github.com/gyatt-stack/shiven-baseball-game/archive/refs/heads/main.zip) while signed in to GitHub, then extract it. Open PowerShell in the folder containing `main.py`, `requirements.txt` and `assets`. With Python 3.13 installed, run these commands.
@@ -65,6 +76,12 @@ Spend training tokens in **Upgrades**. Every 100 XP earns a token. Practice or r
 | Player Packs | Earn credits by finishing games and derbies. Each pack adds three different hitters to your local collection of 270. |
 
 ![Dugout choices before a plate appearance](docs/tactics.webp)
+
+![Swing timing and contact feedback](docs/hit.webp)
+
+## Leaving a game
+
+In league play, **Sim & Exit** finishes the game and records its result. If the process dies after play starts, reopening the league records a 0–1 forfeit. In Quick Play, simulating the entire game without playing earns no credits.
 
 ## Saves
 

@@ -17,6 +17,7 @@ from ui.style import (
     NAVY,
     WHITE,
     art,
+    font,
     mid,
     panel,
     right,
@@ -41,7 +42,7 @@ SPOTS = {
 C = (640, 446)
 
 
-@lru_cache(2)
+@lru_cache(3)
 def sheet(name):
     return p.image.load(ART / "art" / (name + ".webp")).convert_alpha()
 
@@ -104,36 +105,55 @@ def stadium():
     return s
 
 
-def small_player(s, x, y, col, phase=0, scale=1, glove=True):
-    def at(dx, dy):
-        return (int(x + dx * scale), int(y + dy * scale))
+@lru_cache(200)
+def uniform(frame, height, color, flip):
+    cell = sheet("defense").subsurface((frame % 3 * 512, frame // 3 * 512, 512, 512))
+    sprite = p.transform.smoothscale(cell, (height, height))
+    # Recolor the saturated blue fabric only, preserving highlights and skin.
+    if frame < 4:
+        for y in range(height):
+            for x in range(height):
+                r, g, b, a = sprite.get_at((x, y))
+                saturation = max(0, b - max(r, g))
+                if a and saturation > 8:
+                    sprite.set_at(
+                        (x, y), (*[min(255, int(r + saturation * v / 200)) for v in color], a)
+                    )
+    return p.transform.flip(sprite, flip, False) if flip else sprite
 
-    def limb(c, a, b, w):
-        p.draw.line(s, c, at(*a), at(*b), max(1, int(w * scale)))
 
-    def circle(c, a, r):
-        p.draw.circle(s, c, at(*a), max(1, round(r * scale)))
+def figure(s, frame, x, y, height, club=None, flip=False):
+    color = tuple(club["secondary"]) if club else FIRE
+    if club and max(color) < 130:
+        color = tuple(club["primary"])
+    size = round(height)
+    sprite = uniform(frame, size, color, flip)
+    rect = sprite.get_rect(midbottom=(round(x), round(y)))
+    p.draw.ellipse(
+        s,
+        (40, 58, 34),
+        (rect.centerx - size * 0.31, rect.bottom - size * 0.095, size * 0.62, size * 0.095),
+    )
+    s.blit(sprite, rect)
 
-    step = math.sin(phase) * 6
-    p.draw.ellipse(s, (39, 60, 33), (*at(-13, -4), int(27 * scale), int(7 * scale)))
-    for sign in (-1, 1):
-        knee = (sign * (4 + step / 2), -9)
-        toe = (sign * (5 + step), -2 - abs(step) * 0.4)
-        limb(INK, (sign * 3, -18), toe, 8)
-        limb(WHITE, (sign * 3, -18), knee, 6)
-        limb(WHITE, knee, toe, 5)
-        circle(INK, toe, 3)
-        limb(INK, (sign * 5, -26), (sign * 10, -19 + sign * step), 6)
-        limb(col, (sign * 5, -26), (sign * 10, -19 + sign * step), 4)
-    if glove:
-        circle((125, 57, 24), (-10, -19 - step), 4)
-    limb(INK, (0, -30), (0, -16), 16)
-    limb(col, (0, -29), (0, -18), 13)
-    limb(WHITE, (0, -26), (0, -22), 2)
-    circle(INK, (0, -35), 7)
-    circle((225, 152, 100), (0, -34), 5)
-    limb(col, (-5, -38), (5, -38), 6)
-    limb(INK, (-6, -36), (7, -36), 2)
+
+@lru_cache(1)
+def strike_grid():
+    overlay = p.Surface((144, 184), p.SRCALPHA)
+    overlay.fill((3, 13, 34, 62))
+    for i in (1, 2):
+        p.draw.line(overlay, (*WHITE, 104), (48 * i, 0), (48 * i, 184))
+        p.draw.line(overlay, (*WHITE, 104), (0, 61 * i), (144, 61 * i))
+    return overlay
+
+
+def bat_cursor(s, aim):
+    x, y = V(C) + aim
+    for col, thickness in ((INK, 6), (GOLD, 3)):
+        for start in (-0.96, math.pi - 0.96):
+            p.draw.arc(s, col, (x - 48, y - 29, 96, 58), start, start + 1.92, thickness)
+    for ox in (0, -11, 11):
+        p.draw.circle(s, GOLD, (x + ox, y), 4 if not ox else 2)
 
 
 def ball(s, pos, r=10):
@@ -153,8 +173,40 @@ def ball(s, pos, r=10):
             )
 
 
+@lru_cache(72)
+def uniform_batter(frame, left, number, primary, trim):
+    sprite = player("swing", frame, 514).copy()
+    # The printed patch lives in a different part of each swing pose.
+    if frame:
+        center, size, angle = (
+            ((101, 229), (38, 34), -4) if frame == 1 else ((151, 200), (52, 55), 14)
+        )
+        patch = p.Surface(size, p.SRCALPHA)
+        p.draw.rect(patch, primary, patch.get_rect(), border_radius=5)
+        p.draw.rect(patch, trim, patch.get_rect(), 2, 5)
+        digits = font(size[1] - 4).render(str(number), True, WHITE if sum(primary) < 510 else INK)
+        if left:
+            digits = p.transform.flip(digits, True, False)
+        patch.blit(digits, digits.get_rect(center=patch.get_rect().center))
+        patch = p.transform.rotate(patch, angle)
+        sprite.blit(patch, patch.get_rect(center=center))
+    return p.transform.flip(sprite, left, False)
+
+
 def plate(
-    s, cursor, target=None, pct=-1, wind=0, swing=0, guide=True, pitching=False, show_zone=True
+    s,
+    cursor,
+    target=None,
+    pct=-1,
+    wind=0,
+    swing=0,
+    guide=True,
+    pitching=False,
+    show_zone=True,
+    club=None,
+    left=False,
+    batting_club=None,
+    number=18,
 ):
     s.blit(stadium(), (0, 0))
     for x, y, sc in (
@@ -165,19 +217,23 @@ def plate(
         (355, 291, 0.5),
         (980, 291, 0.5),
     ):
-        small_player(s, x, y, FIRE, 0, sc)
+        figure(s, 0, x, y, 56 * sc, club)
     mound = player("pitch", 2 if pct >= 0 or wind > 0.77 else int(wind > 0.11), 127)
     s.blit(mound, mound.get_rect(midbottom=(640, 358)))
-    hitter = player("swing", 2 if swing > 0.5 else int(swing > 0 or pct > 0.38), 514)
-    p.draw.ellipse(s, (114, 70, 47), (205, 621, 277, 28))
-    s.blit(hitter, hitter.get_rect(midbottom=(361, 659)))
+    batting_club = batting_club or {"primary": NAVY, "secondary": FIRE}
+    hitter = uniform_batter(
+        2 if swing > 0.5 else int(swing > 0 or pct > 0.38),
+        left,
+        number,
+        tuple(batting_club["primary"]),
+        tuple(batting_club["secondary"]),
+    )
+    center = 919 if left else 361
+    p.draw.ellipse(s, (114, 70, 47), (center - 145, 621, 277, 28))
+    s.blit(hitter, hitter.get_rect(midbottom=(center, 659)))
     if show_zone:
         zone = p.Rect(568, 354, 144, 184)
-        overlay = p.Surface((144, 184), p.SRCALPHA)
-        overlay.fill((3, 13, 34, 62))
-        for i in (1, 2):
-            p.draw.line(overlay, (*WHITE, 104), (48 * i, 0), (48 * i, 184))
-            p.draw.line(overlay, (*WHITE, 104), (0, 61 * i), (144, 61 * i))
+        overlay = strike_grid()
         s.blit(overlay, zone)
         p.draw.rect(s, WHITE, zone, 2, 3)
     x, y = V(C) + cursor
@@ -189,11 +245,7 @@ def plate(
                 p.draw.line(s, WHITE, (x + d * 11, y), (x + d * 26, y), 2)
                 p.draw.line(s, WHITE, (x, y + d * 11), (x, y + d * 26), 2)
         else:
-            for col, thickness in ((INK, 6), (GOLD, 3)):
-                for start in (-0.96, math.pi - 0.96):
-                    p.draw.arc(s, col, (x - 48, y - 29, 96, 58), start, start + 1.92, thickness)
-            for ox in (0, -11, 11):
-                p.draw.circle(s, GOLD, (x + ox, y), 4 if not ox else 2)
+            bat_cursor(s, cursor)
     if target and pct >= 0:
         t = clamp(pct, 0, 1)
         if guide:
@@ -245,7 +297,17 @@ def landing(kind, side=0.0):
 
 
 def overhead(
-    s, start, end, t, kind, existing=(None, None, None), actors=None, controlled=None, loft=None
+    s,
+    start,
+    end,
+    t,
+    kind,
+    existing=(None, None, None),
+    actors=None,
+    controlled=None,
+    loft=None,
+    moves=None,
+    club=None,
 ):
     """Project the ground path and a separate, ballistic height for the fly ball."""
     s.blit(art("diamond"), (0, 0))
@@ -261,19 +323,36 @@ def overhead(
                 if kind not in HITS
                 else f.lerp(end, min(0.90, t * 133 / (1 + dist)))
             )
+    figure(s, 4, 675, 662, 62)
     for k, pos in sorted(actors.items(), key=lambda a: a[1][1]):
         if k == controlled:
-            p.draw.ellipse(s, AQUA, (pos.x - 20, pos.y - 8, 40, 15), 3)
-        small_player(
-            s, *pos, FIRE if k != controlled else AQUA, 15 * t + len(k), 0.73 + pos.y * 0.00077
+            p.draw.ellipse(s, AQUA, (pos.x - 27, pos.y - 10, 54, 19), 4)
+        offset = pos.distance_to(SPOTS[k])
+        frame = (
+            3
+            if k == "C"
+            else 2
+            if pos.distance_to(end) < 32 and t > 0.65
+            else 1
+            if offset > 3
+            else 0
         )
-    occupied = [0] + [i + 1 for i, v in enumerate(existing) if v is not None]
-    for base in occupied:
-        n = HITS.get(kind, 1 if base == 0 else 0)
-        leg = min(base + n, base + t * n, 4)
+        figure(s, frame, pos.x, pos.y, round((43 + pos.y * 0.041) / 4) * 4, club, end.x < pos.x)
+    if moves is None:
+        moves = [
+            (i, min(4, i + HITS.get(kind, 0)), False)
+            for i in [0] + [j + 1 for j, v in enumerate(existing) if v is not None]
+        ]
+    for start_base, destination, retired in moves:
+        if retired and t > 0.92:
+            continue
+        progress = t
+        if start_base and kind in ("SAC FLY", "FLY OUT"):
+            progress = max(0, (t - 0.62) / 0.38)
+        leg = start_base + progress * (destination - start_base)
         i = min(int(leg), 3)
         pos = BASES[i].lerp(BASES[i + 1], leg - i)
-        small_player(s, pos.x - 9, pos.y, WHITE, t * 22, 0.75 + pos.y * 0.00077, False)
+        figure(s, 5, pos.x - 12, pos.y, 60, None, i in (1, 2))
     mark = tuple(map(int, end))
     p.draw.ellipse(s, GOLD, (mark[0] - 24, mark[1] - 11, 48, 22), 3)
     ground = start.lerp(end, t)

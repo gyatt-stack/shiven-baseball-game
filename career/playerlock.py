@@ -41,6 +41,7 @@ class PlayerLock(Gameplay):
             line[0] = dict(
                 line[0],
                 name=self.name,
+                number=d["number"],
                 position=self.field_pos,
                 contact=ratings["CON"] - penalty,
                 power=ratings["POW"] - penalty,
@@ -57,6 +58,45 @@ class PlayerLock(Gameplay):
         super().__init__(game, setup)
         if self.bats:
             d1["defense"] = clamp(d1["defense"] + round((ratings["ARM"] - 75) * 0.16), 35, 99)
+        phase = d["career_phase"]
+        gap = {
+            "REGULAR": 23,
+            "QUALIFIER": 21,
+            "DIAMOND1250": 18,
+            "COLLEGE": 15,
+            "A": 11,
+            "AA": 7,
+            "AAA": 4,
+        }.get(phase, 0)
+        if gap:
+
+            def develop(row):
+                return {
+                    k: max(35, v - gap)
+                    if k in ("power", "contact", "speed", "velocity", "control", "arm", "fielding")
+                    else v
+                    for k, v in row.items()
+                }
+
+            other = dict(other, defense=max(35, other["defense"] - gap))
+            d1["defense"] = max(35, d1["defense"] - gap)
+            for side in (0, 1):
+                self.m.lineups[side] = [
+                    h if side == 0 and i == 0 and self.bats else develop(h)
+                    for i, h in enumerate(self.m.lineups[side])
+                ]
+                self.m.staff[side] = [develop(h) for h in self.m.staff[side]]
+            if gap >= 15:
+                rivals = [
+                    ("OAK", "Oak Hill"),
+                    ("PNE", "Pine Valley"),
+                    ("CST", "Coast Academy"),
+                    ("WST", "West River"),
+                ]
+                abbr, school = rivals[(d["season_game"] - 1) % 4]
+                other.update(
+                    abbr=abbr, fullname=school + (" University" if phase == "COLLEGE" else " High")
+                )
         self.m.teams = (d1, other)
         if starts:
             self.m.staff[0][0] = dict(
@@ -93,6 +133,8 @@ class PlayerLock(Gameplay):
                 if (
                     self.bats
                     and not self.full
+                    and not (self.starts and m.pitcher_index[0] == 0)
+                    and self.game.profile["fielding"]
                     and m.inning in (2, 5, 8)
                     and m.inning not in self.fielded
                 ):
@@ -103,7 +145,7 @@ class PlayerLock(Gameplay):
                         self.field_pos, self.ratings["SPD"], self.ratings["FLD"], m.rng, self.skill
                     )
                     return
-            pitch = make_pitch(m.rng, m.pitcher)
+            pitch = make_pitch(m.rng, m.pitcher, tired=m.fatigue)
             outcome, _ = computer(
                 m.rng, pitch, m.hitter, m.teams[1 - m.side]["defense"], tired=m.fatigue
             )
@@ -149,7 +191,9 @@ class PlayerLock(Gameplay):
         caught = self.fly.update(dt, p.key.get_pressed())
         if caught is not None:
             self.catches += int(caught)
-            self.m.record("FLY OUT" if caught else "SINGLE")
+            self.m.record(
+                "FLY OUT" if caught else "SINGLE", depth=self.fly.depth, arm=self.ratings["ARM"]
+            )
             self.game.sound("glove_pop" if caught else "safe_call")
             self.message = (
                 "DIVING CATCH" if caught and self.fly.dive else "CATCH" if caught else "BASE HIT"
@@ -160,16 +204,17 @@ class PlayerLock(Gameplay):
     def handle(self, e):
         if self.done:
             return
-        if (
-            e.type == p.MOUSEMOTION
-            and self.state in ("READY", "PITCH", "WINDUP")
-            and not self.paused
-        ):
-            if self.pitching and self.state != "READY":
+        if e.type in (p.MOUSEMOTION, p.MOUSEBUTTONDOWN):
+            if self.paused:
+                if not self.menu_click(e, 3):
+                    return
+                e = p.event.Event(p.KEYDOWN, key=p.K_RETURN)
+            elif self.state == "FIELD_RESULT" and e.type == p.MOUSEBUTTONDOWN and e.button == 1:
+                self.seek()
                 return
-            vec = self.aim if self.attack else self.target
-            vec.update(clamp(e.pos[0] - 640, -145, 145), clamp(e.pos[1] - 446, -145, 145))
-            return
+            else:
+                self.pointer(e)
+                return
         if e.type != p.KEYDOWN:
             return
         k = e.key
@@ -209,7 +254,7 @@ class PlayerLock(Gameplay):
                 )
                 park.instructions(s, "S   Steal second    /    ENTER   Hold", "ESC   Pause")
             else:
-                self.fly.draw(s, m.bases)
+                self.fly.draw(s, m.bases, self.m.teams[0])
                 if self.state == "FIELD_RESULT":
                     park.callout(s, self.message, self.feedback)
                     park.instructions(s, "ENTER   Continue", f"{self.field_pos}   /   {self.name}")

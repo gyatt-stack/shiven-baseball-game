@@ -46,6 +46,13 @@ def draft(d):
     notice(d, f"{team['fullname']} selected you at pick {pick} in round {d['draft_round']}.")
 
 
+def offers(d):
+    available = [club for club in getrankedteams() if club["abbr"] != d["club"]]
+    # Persist the choices across reloads by basing them on the completed year.
+    offset = (d["year"] + d.get("titles", 0) * 3 + d.get("fans", 0) // 100) % 9
+    return [available[offset + step] for step in (0, 10, 20)]
+
+
 def decide(d, choice):
     phase = d["career_phase"]
     if phase == "DECISION" and choice == 1:
@@ -56,10 +63,8 @@ def decide(d, choice):
     elif phase in ("DECISION", "DRAFT"):
         draft(d)
     elif phase == "OFFSEASON":
-        if choice == 1:
-            clubs = getrankedteams()
-            club = next(i for i, t in enumerate(clubs) if t["abbr"] == d["club"])
-            new = clubs[(club + 7) % len(clubs)]
+        if choice:
+            new = offers(d)[choice - 1]
             d.update(club=new["abbr"], team=new["fullname"])
         d["year"] += 1
         enter(d, "MAJORS")

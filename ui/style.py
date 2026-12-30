@@ -146,6 +146,10 @@ def emblem(s, team, x, y, r=52):
     mid(s, team["abbr"], x, y - 1, int(r * 0.84), WHITE, "display", r * 1.62)
 
 
+def board_rect(count, index):
+    return p.Rect(392, (720 - 140 - count * 56) // 2 + 110 + index * 56, 496, 46)
+
+
 def board(s, label, subtitle, options, selected):
     s.blit(shade(1280, 720, 178), (0, 0))
     h = 140 + len(options) * 56
@@ -154,7 +158,7 @@ def board(s, label, subtitle, options, selected):
     mid(s, label, 640, y + 42, 46, WHITE, "display", 510)
     mid(s, subtitle, 640, y + 82, 18, MUTED, "body", 520)
     for i, option in enumerate(options):
-        button(s, (392, y + 110 + i * 56, 496, 46), option, i == selected)
+        button(s, board_rect(len(options), i), option, i == selected)
 
 
 def nav(key, index, n):

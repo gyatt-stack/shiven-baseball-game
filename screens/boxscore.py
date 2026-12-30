@@ -37,7 +37,7 @@ class BoxScoreScreen:
             d = self.game.gamedata
             title = (
                 "CHALLENGE WON"
-                if a.mode == "CHALLENGE" and a.points > d["target"]
+                if a.mode == "CHALLENGE" and a.points > d["target"] > 0
                 else "TOTAL DISTANCE"
             )
             u.mid(s, title, 640, 197, 33, u.AQUA)
@@ -69,7 +69,9 @@ class BoxScoreScreen:
             u.head(
                 s,
                 m.teams[win]["name"].upper() + " WIN",
-                f"FINAL     /     +{2 - win} PACK CREDIT" + ("S" if not win else ""),
+                f"FINAL     /     +{a.reward} PACK CREDIT" + ("S" if a.reward == 2 else "")
+                if a.reward
+                else "FINAL    /    SIMULATED",
                 "diamond",
             )
             u.panel(s, (53, 128, 1174, 148), u.NAVY)

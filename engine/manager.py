@@ -38,6 +38,7 @@ class Manager(Gameplay):
         if m.done:
             self.done = True
             return
+        batting_side = m.side
         if self.plan == 3:
             if m.side == 1:
                 self.hint = m.note if m.relieve(0) else "No more pitchers available."
@@ -45,28 +46,36 @@ class Manager(Gameplay):
                 m.steal_second(m.lineups[0][m.bases[0]]["speed"])
                 self.hint = m.last
         else:
+            self.managed = True
             self.play_batter()
             self.hint = m.last + (f"    /    {m.last_scored} scored" if m.last_scored else "")
             if m.note:
                 self.hint += "    /    " + m.note
+        self.game.sound(
+            "cheer" if self.plan != 3 and m.last_scored and batting_side == 0 else "menu_select"
+        )
         self.plan = 0
-        self.game.sound("cheer" if m.last_scored and m.side == 0 else "menu_select")
         self.reset()
 
     def play_batter(self):
         m = self.m
         hitter = m.hitter.copy()
         if m.side == 0 and self.plan == 2:
-            hitter.update(contact=hitter["contact"] - 18, power=hitter["power"] + 13)
+            hitter.update(contact=hitter["contact"] - 13, power=hitter["power"] + 22)
         patient = m.side == 0 and self.plan == 1
         if patient:
-            hitter["power"] -= 7
+            hitter["power"] -= 13
         before = len(m.history)
         while not m.done and len(m.history) == before:
             aim = None
             if m.side == 1 and self.plan:
-                x, y = (37, 42) if self.plan == 1 else (67, 81)
-                aim = (m.rng.choice((-x, x)), m.rng.choice((-y, y)))
+                # Attack concentrates pitches over the plate. Paint risks a walk
+                # by targeting both edges. Even an aggressive pitcher can miss.
+                if self.plan == 1:
+                    if m.rng.random() < 0.48:
+                        aim = (m.rng.uniform(-39, 39), m.rng.uniform(-50, 50))
+                else:
+                    aim = (m.rng.choice((-70, 70)), m.rng.choice((-85, 85)))
             pitch = make_pitch(m.rng, m.pitcher, aim=aim, tired=m.fatigue)
             if patient and (
                 m.balls + m.strikes == 0 or (not pitch.inside and m.rng.random() < 0.74)

@@ -2,7 +2,7 @@
 
 import pygame as p
 
-from data.storage import SAVE, profile, save
+from data.storage import SAVE, profile, save, valid_profile
 from screens.boxscore import BoxScoreScreen
 from screens.careermode import CareerModeScreen
 from screens.clubhouse import Clubhouse
@@ -20,7 +20,9 @@ class Game:
         p.mixer.pre_init(44100, -16, 2, 512)
         p.init()
         self.running = True
-        self.profile = profile()
+        self.notice = ""
+        self.notice_until = 0
+        self.profile = profile(self.notify)
         self.fullscreen = self.profile["fullscreen"]
         self.createdisplay()
         self.screen = p.Surface((WIDTH, HEIGHT)).convert()
@@ -60,8 +62,12 @@ class Game:
         self.profile["fullscreen"] = self.fullscreen
         self.save()
 
+    def notify(self, message):
+        self.notice = message
+        self.notice_until = p.time.get_ticks() + 5000
+
     def save(self):
-        save(SAVE / "profile.json", self.profile)
+        save(SAVE / "profile.json", self.profile, valid_profile)
 
     def sound(self, name, loop=False):
         self.screens["careermode"].audio.play(name, loops=-1 if loop else 0)
@@ -80,6 +86,8 @@ class Game:
     def handleevents(self):
         for e in p.event.get():
             if e.type == p.QUIT:
+                if self.currentscreenname == "quickplay":
+                    self.currentscreen.finish_league()
                 self.running = False
                 break
             if e.type == p.KEYDOWN and e.key == p.K_F11:
@@ -108,11 +116,16 @@ class Game:
 
     def draw(self):
         self.currentscreen.draw(self.screen)
+        if self.notice and p.time.get_ticks() < self.notice_until:
+            from ui import style as u
+
+            u.panel(self.screen, (320, 611, 640, 48), u.INK, u.GOLD)
+            u.mid(self.screen, self.notice, 640, 635, 21, u.GOLD, width=610)
         view = self.viewport()
         if view.size != self.screen.get_size():
             self.window.fill((3, 9, 17))
             if min(view.size) > 0:
-                self.window.blit(p.transform.scale(self.screen, view.size), view)
+                self.window.blit(p.transform.smoothscale(self.screen, view.size), view)
         else:
             self.window.blit(self.screen, view)
         p.display.flip()

@@ -45,7 +45,7 @@ def draw_career(c, s, roles, archetypes, practice):
             else:
                 heading = "SLOT UNAVAILABLE" if i in c.bad_slots else "NEW PLAYER"
                 sub = (
-                    "Restore the backup file before using this slot."
+                    "Damaged save. Press D then Y to clear this slot."
                     if i in c.bad_slots
                     else "Choose your position and start high school."
                 )
@@ -200,16 +200,7 @@ def draw_career(c, s, roles, archetypes, practice):
             u.WHITE,
             "display",
         )
-        hint = [
-            "+1 contact",
-            "+1 fielding",
-            "+1 speed",
-            "+1 control",
-            "+1 power",
-            "+1 arm",
-            "Recover up to 30 energy",
-            "Return to the team",
-        ][c.practice_selected]
+        hint = practice[c.practice_selected][1]
         u.mid(
             s,
             hint if train else "Spend one token for up to +2 points.",
@@ -239,7 +230,7 @@ def draw_career(c, s, roles, archetypes, practice):
         )
         u.mid(s, prompt, 640, 228, 25, u.WHITE, "body", 997)
         for i, option in enumerate(options):
-            u.button(s, (260, 316 + i * 96, 760, 80), option, c.selected == i)
+            u.button(s, (260, 275 + i * 88, 760, 74), option, c.selected == i)
         if phase == "DECISION":
             u.mid(
                 s,

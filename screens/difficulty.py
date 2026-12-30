@@ -19,6 +19,9 @@ class DifficultyScreen:
         if k in u.LEFT + u.RIGHT:
             d["innings"] = LENGTHS[(LENGTHS.index(d["innings"]) + (1 if k in u.RIGHT else -1)) % 5]
         elif k in u.OK:
+            if d["mode"] == "QUICK":
+                self.game.profile.update(difficulty=d["difficulty"], innings=d["innings"])
+                self.game.save()
             self.game.start()
         elif k in u.BACK:
             self.game.changescreen("teamselect")

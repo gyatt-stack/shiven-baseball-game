@@ -1,5 +1,6 @@
 """Scoring shared by interactive pitches, quick simulation, and the bullpen."""
 
+import math
 import random
 from dataclasses import dataclass
 
@@ -28,6 +29,11 @@ class Pitch:
     def inside(self):
         return abs(self.x) <= ZONE[0] and abs(self.y) <= ZONE[1]
 
+    @property
+    def reach(self):
+        """How far the ball misses the nearest edge, in units of a batter's reach."""
+        return math.hypot(max(0, abs(self.x) - ZONE[0]), max(0, abs(self.y) - ZONE[1])) / 60
+
     def position(self, t):
         """Perspective from the mound, with late spin and gravity."""
         side, drop = ((0, 6), (74, 26), (-22, 47), (32, 96))[PITCHES.index(self.name)]
@@ -44,11 +50,16 @@ def make_pitch(rng, pitcher, difficulty=1, aim=None, kind=None, tired=0, cage=Fa
         kind = rng.choices(range(4), [50, 23, 16, 11])[0]
     if aim is None:
         x, y = rng.uniform(-62, 62), rng.uniform(-82, 82)
-        if not cage and rng.random() < 0.445:
+        control = pitcher.get("control", 80)
+        if not cage and rng.random() < clamp(0.42 + (80 - control) * 0.0018, 0.32, 0.55):
             if rng.random() < 0.54:
                 x = rng.choice((-1, 1)) * rng.uniform(79, 131)
             else:
                 y = rng.choice((-1, 1)) * rng.uniform(99, 145)
+        # A selected location is intent, not a guaranteed strike. Keep cage feeds hittable.
+        if not cage:
+            spread = 3 + (100 - control) * 0.38 + tired * 15
+            x, y = (clamp(rng.gauss(v, spread), -155, 155) for v in (x, y))
     else:
         spread = 7 + (100 - pitcher.get("control", 80)) * 0.31 + kind * 2 + tired * 20
         x, y = (clamp(rng.gauss(v, spread), -155, 155) for v in aim)
@@ -75,14 +86,14 @@ def batted_ball(rng, quality, power=80, defense=80):
 
 
 def swing(rng, timing, distance, hitter, defense, difficulty=1, power=False, derby=False):
-    window = (0.28, 0.235, 0.195, 0.16)[difficulty] * (0.78 if power else 1)
-    radius = (124, 103, 89, 77)[difficulty] * (0.8 if power else 1) + (
+    window = (0.28, 0.235, 0.195, 0.16)[difficulty] * (0.66 if power else 1)
+    radius = (124, 103, 89, 77)[difficulty] * (0.69 if power else 1) + (
         hitter["contact"] - 80
     ) * 0.82
     error = ((timing / window) ** 2 + (distance / radius) ** 2) ** 0.5
     if error > 1.18:
         return "STRIKE", 0
-    q = clamp(1 - 0.68 * error + (0.10 if power else 0), 0, 1)
+    q = clamp(1 - 0.68 * error + (0.045 if power else 0), 0, 1)
     if error > 1 or (error > 0.5 and rng.random() < 0.48 * error):
         return "FOUL", q
     if derby:
@@ -93,7 +104,9 @@ def swing(rng, timing, distance, hitter, defense, difficulty=1, power=False, der
 def computer(rng, pitch, hitter, defense, difficulty=1, tired=0, repeat=0):
     """The CPU chases some balls and punishes repeated pitches over the middle."""
     central = max(0, 1 - (abs(pitch.x) / 82 + abs(pitch.y) / 103) / 2)
-    if rng.random() > (0.63 + central * 0.19 if pitch.inside else 0.275 - 0.04 * difficulty):
+    reach = min(1, pitch.reach)
+    chase = (0.35 - 0.035 * difficulty) * (1 - 0.78 * reach)
+    if rng.random() > (0.63 + central * 0.19 if pitch.inside else chase):
         return ("STRIKE" if pitch.inside else "BALL"), 0
     adjust = (
         (hitter["contact"] - 80) * 0.003
@@ -101,11 +114,20 @@ def computer(rng, pitch, hitter, defense, difficulty=1, tired=0, repeat=0):
         + 0.05 * repeat
         - 0.003 * (pitch.mph - 89)
     )
-    if rng.random() > clamp((0.76 if pitch.inside else 0.47) + adjust, 0.28, 0.95):
+    # Recognizing a repeated pitch cannot put it back within reach.
+    contact = (
+        clamp(0.76 + adjust, 0.28, 0.95)
+        if pitch.inside
+        else clamp(0.59 + adjust, 0.20, 0.88) * (1 - reach)
+    )
+    if rng.random() >= contact:
         return "STRIKE", 0
-    if rng.random() < 0.33:
+    if rng.random() < 0.33 + 0.25 * reach:
         return "FOUL", 0
-    q = clamp(rng.gauss(0.37 + 0.29 * central + adjust + 0.13 * tired, 0.2), 0.05, 0.99)
+    quality = 0.37 + 0.29 * central + adjust + 0.13 * tired
+    if not pitch.inside:
+        quality = min(quality, 0.34 - 0.24 * reach)
+    q = clamp(rng.gauss(quality, 0.2) * (1 - 0.5 * reach), 0.02, 0.99)
     return batted_ball(rng, q, hitter["power"], defense), q
 
 
@@ -262,13 +284,55 @@ class Match:
         if self.inning > self.length:
             self.bases[1] = (self.order[self.side] - 1) % 9
 
-    def record(self, outcome):
+    def grounder(self):
+        first, second, third = self.bases
+        if self.outs == 2:
+            return "GROUND OUT"
+        twin = first is not None and self.rng.random() < 0.45
+        if twin:
+            self.outs += 1
+            self.bases[0] = None
+            if self.outs == 2:
+                return "DOUBLE PLAY"
+        if third is not None and (
+            (first is not None and second is not None) or self.rng.random() < 0.48
+        ):
+            self._score(third)
+            third = None
+        if second is not None and third is None and (first is not None or self.rng.random() < 0.55):
+            third, second = second, None
+        if first is not None and not twin:
+            second = first
+        self.bases = [None, second, third]
+        return "DOUBLE PLAY" if twin else "GROUND OUT"
+
+    def tag_up(self, depth, arm):
+        if self.outs == 2:
+            return "FLY OUT"
+        if depth is None:
+            depth = self.rng.random()
+        for base in (2, 1):
+            runner = self.bases[base]
+            if runner is None or (base == 1 and self.bases[2] is not None):
+                continue
+            speed = self.lineups[self.side][runner]["speed"]
+            if depth + (speed - arm) * 0.006 < (0.39 if base == 2 else 0.72):
+                continue
+            self.bases[base] = None
+            if base == 2:
+                self._score(runner)
+            else:
+                self.bases[2] = runner
+        return "SAC FLY" if self.last_scored else "FLY OUT"
+
+    def record(self, outcome, *, depth=None, arm=None):
         if self.done:
             return
         self.last_scored = 0
         self.note = ""
         side = self.side
         field = 1 - side
+        before = self.bases.copy()
         idx = self.order[side]
         rec = self.stats[side][idx]
         self.pitch_counts[field] += 1
@@ -302,28 +366,14 @@ class Match:
                 rec[{"HOME RUN": "hr", "DOUBLE": "double", "TRIPLE": "triple"}[outcome]] += 1
             self._advance(idx, HITS[outcome])
         elif outcome in OUTS:
-            if (
-                outcome == "FLY OUT"
-                and self.bases[2] is not None
-                and self.outs < 2
-                and self.rng.random() < 0.66
-            ):
-                self._score(self.bases[2])
-                self.bases[2] = None
-                outcome = "SAC FLY"
-            else:
-                rec["ab"] += 1
-                if outcome == "STRIKEOUT":
-                    rec["so"] += 1
-                if (
-                    outcome == "GROUND OUT"
-                    and self.outs < 2
-                    and self.bases[0] is not None
-                    and self.rng.random() < 0.48
-                ):
-                    self.bases[0] = None
-                    self.outs += 1
-                    outcome = "DOUBLE PLAY"
+            if outcome == "GROUND OUT":
+                outcome = self.grounder()
+            elif outcome == "FLY OUT":
+                outcome = self.tag_up(
+                    depth, arm if arm is not None else self.teams[field]["defense"]
+                )
+            rec["ab"] += int(outcome != "SAC FLY")
+            rec["so"] += int(outcome == "STRIKEOUT")
             self.outs += 1
         else:
             raise ValueError(outcome)
@@ -333,7 +383,16 @@ class Match:
             starter["hits"] += int(outcome in HITS)
             starter["walks"] += int(outcome == "WALK")
         self.last = outcome
-        rec["rbi"] += self.last_scored
+        if outcome != "DOUBLE PLAY":
+            rec["rbi"] += self.last_scored
+        # Freeze destinations before a third out clears the diamond.
+        self.moves = [(0, HITS.get(outcome, 1), outcome not in HITS and outcome != "WALK")]
+        for start, runner in enumerate(before, 1):
+            if runner is None:
+                continue
+            retired = outcome == "DOUBLE PLAY" and start == 1
+            end = 2 if retired else self.bases.index(runner) + 1 if runner in self.bases else 4
+            self.moves.append((start, end, retired))
         self.history.append((self.inning, side, rec["name"], outcome, self.last_scored))
         self.balls = self.strikes = 0
         self.order[side] = (idx + 1) % 9
@@ -348,7 +407,7 @@ class Match:
     def sim(self, half=False):
         start = (self.inning, self.side)
         while not self.done and (not half or start == (self.inning, self.side)):
-            p = make_pitch(self.rng, self.pitcher)
+            p = make_pitch(self.rng, self.pitcher, tired=self.fatigue)
             result, _ = computer(
                 self.rng, p, self.hitter, self.teams[1 - self.side]["defense"], tired=self.fatigue
             )

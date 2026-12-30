@@ -9,10 +9,14 @@ from engine.rules import HITS, PITCHES, Match, clamp, computer, make_pitch, swin
 from ui import ballpark as park
 from ui import style as ui
 
+PITCH_BOXES = [p.Rect(986, 161 + i * 38, 256, 33) for i in range(4)]
+
 
 class Gameplay:
     def __init__(self, game, setup=None):
         self.game = game
+        self.recorded = self.managed = False
+        self.reward = 0
         d = setup if setup is not None else game.gamedata
         self.mode = d["mode"]
         self.skill = d["difficulty"]
@@ -59,6 +63,13 @@ class Gameplay:
         self.start_pitches = self.m.pitch_counts[1 - self.viewside]
         self.start_fatigue = self.m.fatigue
         self.hitter = self.m.hitter
+        self.number = self.hitter.get(
+            "number",
+            18
+            if self.hitter["name"] == "Shiven Storm"
+            else (sum(map(ord, self.hitter["name"])) % 98 + 1),
+        )
+        self.timing = None
         self.pitcher = self.m.pitcher
 
     @property
@@ -89,12 +100,36 @@ class Gameplay:
         self.feedback = runner["name"].upper() + "    /    SPD " + str(runner["speed"])
         self.state = "RESULT"
 
+    def menu_click(self, e, count):
+        for i in range(count):
+            if ui.board_rect(count, i).collidepoint(e.pos):
+                self.choice = i
+                return e.type == p.MOUSEBUTTONDOWN and e.button == 1
+        return False
+
+    def pointer(self, e):
+        if self.two or self.paused:
+            return
+        click = e.type == p.MOUSEBUTTONDOWN and e.button == 1
+        if (self.pitching or self.mode == "PRACTICE") and p.Rect(977, 152, 276, 165).collidepoint(
+            e.pos
+        ):
+            for i, box in enumerate(PITCH_BOXES):
+                if click and self.state == "READY" and box.collidepoint(e.pos):
+                    self.kind = i
+            return
+        if self.state == "READY" or (self.attack and self.state in ("WINDUP", "PITCH")):
+            v = self.aim if self.attack else self.target
+            v.update(clamp(e.pos[0] - 640, -145, 145), clamp(e.pos[1] - 446, -145, 145))
+        if click:
+            self.act()
+
     def throw(self):
         if self.state != "READY":
             return
         rng = self.m.rng
         if self.mode == "CHALLENGE":
-            rng = random.Random(self.seed * 37 + self.count)
+            rng = random.Random(f"{self.seed}:{self.count}:pitch")
         cage = self.solo and not self.pitching
         self.pitch = make_pitch(
             rng,
@@ -137,9 +172,10 @@ class Gameplay:
         if self.attack:
             if self.motion:
                 err = self.clock / pitch.seconds - 1
+                self.timing = err
                 dist = self.aim.distance_to((pitch.x, pitch.y))
                 rng = (
-                    random.Random(self.seed * 37 + self.count)
+                    random.Random(f"{self.seed}:{self.count}:contact")
                     if self.mode == "CHALLENGE"
                     else m.rng
                 )
@@ -199,14 +235,15 @@ class Gameplay:
                 if fielder["position"] in park.SPOTS and fielder["position"] not in ("C", "P")
                 else "CF"
             )
+            self.fly_arm = fielder["arm"]
             self.fly = FlyBall(position, fielder["speed"], fielder["fielding"], m.rng, self.skill)
             self.state = "DEFENSE"
             self.clock = 0
             self.game.sound("bat_crack")
             return
-        before = m.bases[:]
+        depth = q if result == "FLY OUT" else None
         if not self.solo:
-            m.record(result)
+            m.record(result, depth=depth)
             self.message = m.last
             if m.last_scored:
                 self.message += f"    +{m.last_scored}"
@@ -237,8 +274,14 @@ class Gameplay:
             self.hr += 1
             self.longest = max(self.longest, ft)
             self.points += ft
+        if result == "GROUND OUT":
+            ft = round(48 + q * 82)
         self.feedback += f"   /   {self.exit_velocity} MPH   /   {ft} FT"
-        self.replay = (park.landing(result, m.rng.uniform(-0.82, 0.82)), result, before)
+        play = result if self.solo else m.last
+        end = park.landing(play, m.rng.uniform(-0.82, 0.82))
+        if depth is not None:
+            end.y = 360 - 215 * depth
+        self.replay = (end, play, None if self.solo else m.moves)
         self.state = "FIELD"
         self.duration = 2.1 if result == "HOME RUN" else 1.48
         if result in HITS:
@@ -269,7 +312,9 @@ class Gameplay:
         if self.state == "DEFENSE":
             caught = self.fly.update(dt, p.key.get_pressed())
             if caught is not None:
-                self.m.record("FLY OUT" if caught else "SINGLE")
+                self.m.record(
+                    "FLY OUT" if caught else "SINGLE", depth=self.fly.depth, arm=self.fly_arm
+                )
                 self.message = self.m.last if caught else "BASE HIT"
                 self.feedback = (
                     "DIVING CATCH"
@@ -313,11 +358,13 @@ class Gameplay:
     def draw(self, s):
         m = self.m
         if self.state == "DEFENSE":
-            self.fly.draw(s, m.bases)
+            self.fly.draw(s, m.bases, m.teams[0])
         elif self.state in ("FIELD", "REPLAY"):
-            end, result, occupied = self.replay
+            end, result, moves = self.replay
             t = self.clock / self.duration / (1.8 if self.state == "REPLAY" else 1)
-            park.overhead(s, park.BASES[0], end, t, result, occupied)
+            park.overhead(
+                s, park.BASES[0], end, t, result, moves=moves, club=m.teams[1 - self.viewside]
+            )
             if self.state == "REPLAY":
                 ui.right(s, "REPLAY   /   0.55x", 1230, 48, 32, ui.GOLD, "display")
             park.instructions(s, self.feedback, "SPACE   Skip")
@@ -327,18 +374,38 @@ class Gameplay:
                 pct = self.clock / self.pitch.seconds
             if self.state == "RESULT" and self.pitch:
                 pct = 1
+            show_target = self.pitching and (not self.two or self.state == "READY")
             park.plate(
                 s,
-                self.aim if self.attack else self.target,
+                self.target if show_target else self.aim,
                 self.pitch,
                 pct,
                 self.clock / 0.44 if self.state == "WINDUP" else 0,
                 min(1, self.motion / 0.085),
                 self.game.profile["guide"] and not self.two,
-                not self.attack,
+                show_target,
+                club=m.teams[1 - self.viewside],
+                batting_club=m.teams[self.viewside],
+                number=self.number,
+                left=self.hitter.get("bats") == "L",
             )
+            if self.two and show_target:
+                park.bat_cursor(s, self.aim)
             if self.state == "RESULT":
                 park.callout(s, self.message, self.feedback)
+                if self.timing is not None:
+                    ui.panel(s, (30, 143, 273, 91), ui.INK)
+                    ui.text(s, "SWING TIMING", 46, 165, 17, ui.AQUA)
+                    ui.right(
+                        s, f"{round(self.timing * self.pitch.seconds * 1000):+d} ms", 286, 165, 18
+                    )
+                    ui.panel(s, (48, 185, 236, 7), ui.LINE)
+                    ui.panel(s, (145, 185, 42, 7), ui.AQUA)
+                    p.draw.circle(
+                        s, ui.GOLD, (166 + round(clamp(self.timing, -0.5, 0.5) * 232), 188), 7
+                    )
+                    ui.text(s, "EARLY", 48, 212, 15, ui.WHITE)
+                    ui.right(s, "LATE", 284, 212, 15, ui.WHITE)
                 info = f"{self.pitch.name}    {self.pitch.mph} MPH" if self.pitch else ""
                 if m.side != self.viewside and not self.solo:
                     info += (
@@ -380,15 +447,18 @@ class Gameplay:
                     if self.mode == "PRACTICE"
                     else "ESC   Pause",
                 )
-            ui.panel(s, (930, 526, 323, 119), ui.INK)
-            ui.text(s, "AT BAT", 948, 548, 18, ui.AQUA)
+            card = 27 if self.hitter.get("bats") == "L" else 930
+            ui.panel(s, (card, 526, 323, 119), ui.INK)
+            ui.text(s, "AT BAT", card + 18, 548, 18, ui.AQUA)
             if not self.solo:
-                ui.right(s, m.teams[self.viewside]["abbr"], 1234, 548, 18, ui.GOLD)
-            ui.text(s, self.hitter["name"].upper(), 948, 578, 30, ui.WHITE, "display", width=280)
+                ui.right(s, m.teams[self.viewside]["abbr"], card + 304, 548, 18, ui.GOLD)
+            ui.text(
+                s, self.hitter["name"].upper(), card + 18, 578, 30, ui.WHITE, "display", width=280
+            )
             ui.text(
                 s,
                 f"CON  {self.hitter['contact']}       POW  {self.hitter['power']}       SPD  {self.hitter['speed']}",
-                948,
+                card + 18,
                 619,
                 19,
                 ui.MUTED,
@@ -398,7 +468,7 @@ class Gameplay:
                 for i, name in enumerate(PITCHES):
                     ui.button(
                         s,
-                        (986, 161 + i * 38, 256, 33),
+                        PITCH_BOXES[i],
                         f"{i + 1}    {name}",
                         i == self.kind,
                         size=19,

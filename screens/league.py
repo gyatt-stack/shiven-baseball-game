@@ -10,6 +10,46 @@ from engine.rules import Match
 from ui import style as u
 
 
+def valid_run(d):
+    if not set(sched.create("SEA")) <= d.keys() or d["club"] not in sched.CLUBS:
+        return False
+    if any(
+        type(d[k]) is not int or d[k] not in range(n)
+        for k, n in (("day", 163), ("starter", 5), ("round", 4))
+    ):
+        return False
+    if any(
+        type(d[k]) is not dict
+        or set(d[k]) != set(sched.CLUBS)
+        or any(type(v) is not int for v in d[k].values())
+        for k in ("wins", "diff")
+    ):
+        return False
+    if any(type(d[k]) is not list for k in ("history", "pools", "lineup")):
+        return False
+    if not all(isinstance(s, str) for s in d["history"] + [d["last"], d["finished"]]):
+        return False
+    for ids, limit in ((d["lineup"], 13), (d.get("positions", list(range(9))), 9)):
+        if (
+            not isinstance(ids, list)
+            or len(ids) != 9
+            or len(set(ids)) != 9
+            or any(type(i) is not int or not 0 <= i < limit for i in ids)
+        ):
+            return False
+    if d["day"] == 162:
+        if len(d["pools"]) != 2:
+            return False
+        for pool in d["pools"]:
+            if not isinstance(pool, list) or any(k not in sched.CLUBS for k in pool):
+                return False
+            if not d["finished"] and len(pool) != (6, 4, 2, 1)[d["round"]]:
+                return False
+        if not d["finished"] and not sched.opponent(d):
+            return False
+    return True
+
+
 class LeagueScreen:
     def __init__(self, game):
         self.game = game
@@ -17,7 +57,12 @@ class LeagueScreen:
     def open(self, mode):
         self.mode = mode
         self.path = SAVE / (mode.lower() + ".json")
-        self.state = read(self.path, {})
+        self.state = read(self.path, {}, valid_run, self.game.notify)
+        if self.state.pop("in_progress", False) and not self.state["finished"]:
+            self.complete([0, 1])
+            self.game.notify("Interrupted game recorded as a forfeit")
+        if not self.state and self.path.exists():
+            self.game.notify("Unreadable league save. Original retained.")
         self.page = 0
         self.edit = False
         self.confirm = False
@@ -35,7 +80,7 @@ class LeagueScreen:
         self.game.changescreen("league")
 
     def persist(self):
-        save(self.path, self.state)
+        save(self.path, self.state, valid_run)
 
     def roster(self):
         team = getroster(self.state["club"])
@@ -64,6 +109,7 @@ class LeagueScreen:
         )
 
     def complete(self, scores):
+        self.state.pop("in_progress", None)
         sched.play_day(self.state, scores)
         self.persist()
 

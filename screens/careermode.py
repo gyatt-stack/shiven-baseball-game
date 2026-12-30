@@ -10,7 +10,8 @@ import pygame
 
 from career import progression as prog
 from career.playerlock import PlayerLock
-from data.storage import SAVE, save
+from data.storage import SAVE, read, save
+from data.teams import getteam
 from ui import style as u
 from ui.career import draw_career
 
@@ -90,13 +91,13 @@ ARCHETYPES = {
 }
 
 PRACTICE_OPTIONS = [
-    ("BATTING CAGE", "Timing, Contact and Power", 15, 35),
-    ("FIELDING DRILLS", "Reaction, Routes and Arm Accuracy", 15, 35),
-    ("BASERUNNING", "Speed, Reads and Stealing", 12, 30),
-    ("BULLPEN SESSION", "Velocity, Control and Stamina", 18, 40),
-    ("WEIGHT ROOM", "Power, Arm Strength and Durability", 18, 40),
-    ("FILM STUDY", "Vision, Awareness and Clutch", 8, 25),
-    ("RECOVERY", "Restore 30 Energy", -30, 10),
+    ("BATTING CAGE", "+1 contact", 15, 35),
+    ("FIELDING DRILLS", "+1 fielding", 15, 35),
+    ("BASERUNNING", "+1 speed", 12, 30),
+    ("BULLPEN SESSION", "+1 control", 18, 40),
+    ("WEIGHT ROOM", "+1 power", 18, 40),
+    ("FILM STUDY", "Study opponents for XP only", 8, 25),
+    ("RECOVERY", "Recover up to 30 energy", -30, 10),
     ("BACK", "Return to the Career Hub", 0, 0),
 ]
 
@@ -273,7 +274,25 @@ class CareerModeScreen:
         }
 
     def merge_defaults(self, data: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(data, dict) or not data:
+            raise ValueError("Empty career")
         merged = copy.deepcopy(self.default_career())
+        for key, default in merged.items():
+            if key in data and type(data[key]) is not type(default):
+                raise ValueError(key)
+        for key, default in merged["stats"].items():
+            value = data.get("stats", {}).get(key, default)
+            if type(value) is not type(default) and not (
+                isinstance(default, float) and type(value) is int
+            ):
+                raise ValueError(key)
+        if not all(isinstance(v, str) for v in data.get("notifications", [])):
+            raise ValueError("messages")
+        if not 0 <= data.get("energy", 100) <= 100:
+            raise ValueError("energy")
+        if data.get("career_phase") in (*prog.LEVELS, "OFFSEASON", "POSTSEASON"):
+            if not getteam(data.get("club")) or not isinstance(data.get("team"), str):
+                raise ValueError("club")
         for key, value in data.items():
             if key == "stats" and isinstance(value, dict):
                 merged["stats"].update(value)
@@ -306,11 +325,13 @@ class CareerModeScreen:
 
     def import_legacy_save(self) -> None:
         SAVE_DIR.mkdir(parents=True, exist_ok=True)
-        if (
-            not LEGACY_SAVE.exists()
-            or SLOT_PATHS[0].exists()
-            or (SAVE_DIR / ".legacy-imported").exists()
-        ):
+        marker = SAVE_DIR / ".legacy-imported"
+        if marker.exists():
+            return
+        if SLOT_PATHS[0].exists() or SLOT_PATHS[0].with_suffix(".bak").exists():
+            marker.touch()
+            return
+        if not LEGACY_SAVE.exists():
             return
         try:
             old = json.loads(LEGACY_SAVE.read_text(encoding="utf-8"))
@@ -323,16 +344,10 @@ class CareerModeScreen:
         self.slot_data = []
         self.bad_slots = set()
         for path in SLOT_PATHS:
-            if not path.exists():
-                self.slot_data.append(None)
-                continue
-            try:
-                self.slot_data.append(
-                    self.merge_defaults(json.loads(path.read_text(encoding="utf-8")))
-                )
-            except (ValueError, TypeError, AttributeError, OSError, KeyError):
+            data = read(path, {}, self.merge_defaults, self.game.notify)
+            if not data and (path.exists() or path.with_suffix(".bak").exists()):
                 self.bad_slots.add(len(self.slot_data))
-                self.slot_data.append(None)
+            self.slot_data.append(self.merge_defaults(data) if data else None)
 
     def save(self) -> None:
         if self.slot_index is None:
@@ -340,7 +355,7 @@ class CareerModeScreen:
         SAVE_DIR.mkdir(parents=True, exist_ok=True)
         if self.stage not in {"SLOT_SELECT", "CREATE", "GAME"}:
             self.career["last_stage"] = self.stage
-        save(SLOT_PATHS[self.slot_index], self.career)
+        save(SLOT_PATHS[self.slot_index], self.career, self.merge_defaults)
         self.refresh_slots()
 
     def load_slot(self, index: int) -> None:
@@ -394,8 +409,10 @@ class CareerModeScreen:
                 self.confirm_delete = False
             elif event.key == pygame.K_y:
                 path = SLOT_PATHS[self.selected]
-                if path.exists():
-                    path.unlink()
+                if self.selected == 0:
+                    (SAVE_DIR / ".legacy-imported").touch()
+                path.unlink(missing_ok=True)
+                path.with_suffix(".bak").unlink(missing_ok=True)
                 self.confirm_delete = False
                 self.refresh_slots()
             return
@@ -410,7 +427,7 @@ class CareerModeScreen:
         elif (
             event.key == pygame.K_d
             and self.selected < 3
-            and self.slot_data[self.selected] is not None
+            and (self.slot_data[self.selected] is not None or self.selected in self.bad_slots)
         ):
             self.confirm_delete = True
         elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
@@ -554,7 +571,9 @@ class CareerModeScreen:
             return ["ENTER THE DRAFT", "ACCEPT COLLEGE SCHOLARSHIP"]
         if phase == "DRAFT":
             return ["ENTER THE DRAFT"]
-        return ["RE-SIGN FOR ONE YEAR", "JOIN A NEW CLUB"]
+        return ["RE-SIGN WITH " + self.career["club"]] + [
+            "SIGN WITH " + t["fullname"].upper() for t in prog.offers(self.career)
+        ]
 
     @property
     def event_name(self):
@@ -642,7 +661,7 @@ class CareerModeScreen:
         d["energy"] = min(100, d["energy"] - cost)
         d["tokens"] += (d["xp"] + xp) // 100 - d["xp"] // 100
         d["xp"] += xp
-        boost = ["CON", "FLD", "SPD", "CTL", "POW", "ARM", None][self.practice_selected]
+        boost = ["CON", "FLD", "SPD", "CTL", "POW", None, None][self.practice_selected]
         if boost and self.ratings[boost] < 99:
             d["training"][boost] += 1
         else:
@@ -694,7 +713,7 @@ class CareerModeScreen:
             self.stage = "POSTGAME"
             self.selected = 0
             self.save()
-            if not self.last_result["rest_day"]:
+            if not self.last_result["rest_day"] and (self.session.count or self.session.fielded):
                 self.game.profile["credits"] += 1
                 self.game.save()
 
