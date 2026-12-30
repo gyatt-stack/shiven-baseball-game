@@ -1,0 +1,303 @@
+"""League saves are independent for Seasons, Manager and Championship."""
+
+import pygame as p
+
+from data import schedules as sched
+from data.players import gethitters, getroster, getrotation
+from data.storage import SAVE, read, save
+from data.teams import getteam
+from engine.rules import Match
+from ui import style as u
+
+
+class LeagueScreen:
+    def __init__(self, game):
+        self.game = game
+
+    def open(self, mode):
+        self.mode = mode
+        self.path = SAVE / (mode.lower() + ".json")
+        self.state = read(self.path, {})
+        self.page = 0
+        self.edit = False
+        self.confirm = False
+        self.picked = None
+        self.bench_index = None
+        self.index = 0
+        if not self.state:
+            self.game.screens["teamselect"].open(mode)
+        else:
+            self.game.changescreen("league")
+
+    def new(self, team):
+        self.state = sched.create(team["abbr"], self.mode == "CUP")
+        self.persist()
+        self.game.changescreen("league")
+
+    def persist(self):
+        save(self.path, self.state)
+
+    def roster(self):
+        team = getroster(self.state["club"])
+        return team["hitters"] + team["bench"]
+
+    def reserves(self):
+        return [i for i in range(len(self.roster())) if i not in self.state["lineup"]]
+
+    def setup(self):
+        d = self.state
+        team = d["club"]
+        other = sched.opponent(d)
+        roster = [
+            dict(self.roster()[i], position=gethitters(team)[pos]["position"])
+            for i, pos in zip(d["lineup"], d.get("positions", range(9)))
+        ]
+        return dict(
+            mode=self.mode,
+            return_to="league",
+            userteam=getteam(team),
+            cputeam=getteam(other),
+            lineups=[roster, gethitters(other)],
+            starters=[d["starter"], len(d["history"]) % 5],
+            innings=9 if self.mode == "MANAGER" else self.game.profile["innings"],
+            difficulty=self.game.profile["difficulty"],
+        )
+
+    def complete(self, scores):
+        sched.play_day(self.state, scores)
+        self.persist()
+
+    def simulate(self, days):
+        for _ in range(days):
+            if self.state["finished"]:
+                break
+            setup = self.setup()
+            m = Match(
+                setup["userteam"],
+                setup["cputeam"],
+                setup["innings"],
+                lineups=setup["lineups"],
+                starters=setup["starters"],
+            )
+            m.sim()
+            sched.play_day(self.state, m.runs)
+            if self.state["day"] >= 162:
+                break
+        self.persist()
+
+    def handleevent(self, e):
+        if e.type != p.KEYDOWN:
+            return
+        k = e.key
+        d = self.state
+        if self.confirm:
+            if k == p.K_y:
+                self.confirm = False
+                self.page = self.index = 0
+                self.game.screens["teamselect"].open(self.mode)
+            if k in u.BACK + (p.K_n,):
+                self.confirm = False
+            return
+        if self.edit:
+            if self.bench_index is not None:
+                reserves = self.reserves()
+                self.bench_index = u.nav(k, self.bench_index, len(reserves))
+                if k in u.OK:
+                    d["lineup"][self.index] = reserves[self.bench_index]
+                    self.bench_index = None
+                elif k in u.BACK + (p.K_b,):
+                    self.bench_index = None
+                return
+            self.index = u.nav(k, self.index, 10)
+            if k in u.BACK:
+                self.edit = False
+                self.picked = None
+                self.persist()
+            elif k == p.K_b and self.mode == "MANAGER" and self.index < 9:
+                self.picked = None
+                self.bench_index = 0
+            elif self.index == 9 and k in u.OK + u.RIGHT + u.LEFT:
+                d["starter"] = (d["starter"] + (-1 if k in u.LEFT else 1)) % 5
+            elif k in u.OK:
+                if self.picked is None:
+                    self.picked = self.index
+                else:
+                    i, j = self.index, self.picked
+                    for order in (d["lineup"], d.setdefault("positions", list(range(9)))):
+                        order[i], order[j] = order[j], order[i]
+                    self.picked = None
+            return
+        if k in u.BACK:
+            self.game.changescreen("mainmenu")
+        elif k == p.K_n:
+            self.confirm = True
+        elif k == p.K_TAB:
+            self.page = (self.page + 1) % 3
+        elif not d["finished"]:
+            if k == p.K_l:
+                self.edit = True
+            elif k == p.K_m:
+                self.simulate(1)
+            elif k == p.K_w:
+                self.simulate(7)
+            elif k == p.K_f and d["day"] < 162:
+                self.simulate(162 - d["day"])
+            elif k in u.OK:
+                self.game.gamedata = self.setup()
+                self.game.start()
+
+    def update(self, dt):
+        pass
+
+    def draw(self, s):
+        d = self.state
+        club = d["club"]
+        t = getteam(club)
+        play = d["day"] == 162
+        stage = sched.ROUNDS[d["round"]] if play else f"GAME   {d['day'] + 1} / 162"
+        u.head(
+            s,
+            {"CUP": "CHAMPIONSHIP", "SEASON": "SEASONS", "MANAGER": "MANAGER"}[self.mode],
+            stage,
+            "diamond",
+        )
+        u.panel(s, (45, 126, 501, 512), u.NAVY)
+        u.emblem(s, t, 126, 213, 60)
+        u.text(s, t["fullname"].upper(), 202, 193, 32, u.WHITE, "display", width=319)
+        u.text(
+            s,
+            "KNOCKOUT" if d["cup"] else f"{d['wins'][club]} W    {d['day'] - d['wins'][club]} L",
+            202,
+            235,
+            25,
+            u.AQUA,
+        )
+        u.text(s, "LATEST", 77, 307, 18, u.MUTED)
+        u.text(s, d["last"], 77, 341, 25, u.GOLD, width=445)
+        if not d["finished"]:
+            other = getteam(sched.opponent(d))
+            u.text(s, "NEXT OPPONENT", 77, 395, 19, u.AQUA)
+            u.text(s, other["fullname"].upper(), 77, 436, 36, u.WHITE, "display", width=434)
+            u.text(
+                s, "SP   " + getrotation(club)[d["starter"]]["name"], 77, 480, 20, u.MUTED, "body"
+            )
+            manager = self.mode == "MANAGER"
+            u.button(
+                s,
+                (73, 545, 438, 60),
+                "MANAGE GAME" if manager else "PLAY GAME",
+                True,
+                "ball-baseball",
+                "9 INN." if manager else str(self.game.profile["innings"]) + " INN.",
+            )
+        else:
+            u.mid(s, d["finished"], 298, 432, 39, u.GOLD, "display", 423)
+            u.mid(s, "Press N to start again", 298, 526, 21)
+        u.panel(s, (566, 126, 665, 512), u.NAVY)
+        if self.edit:
+            u.text(s, "BATTING ORDER", 594, 160, 26, u.AQUA)
+            for i, idx in enumerate(d["lineup"]):
+                h = self.roster()[idx]
+                pos = gethitters(club)[d.get("positions", range(9))[i]]["position"]
+                u.button(
+                    s,
+                    (590, 191 + i * 39, 613, 35),
+                    f"{i + 1}   {pos}     {h['name'].upper()}",
+                    i == self.index,
+                    end="SWAPPING"
+                    if self.picked == i
+                    else f"CON  {h['contact']}      POW  {h['power']}",
+                    size=21,
+                )
+            u.button(
+                s,
+                (590, 555, 613, 53),
+                "STARTER",
+                self.index == 9,
+                end=getrotation(club)[d["starter"]]["name"],
+            )
+            if self.bench_index is not None:
+                choices = []
+                for idx in self.reserves():
+                    h = self.roster()[idx]
+                    choices.append(
+                        f"{h['name']}    /    CON {h['contact']}    POW {h['power']}    SPD {h['speed']}"
+                    )
+                current = self.roster()[d["lineup"][self.index]]
+                u.board(
+                    s,
+                    "BENCH",
+                    "Replace " + current["name"] + " in slot " + str(self.index + 1),
+                    choices,
+                    self.bench_index,
+                )
+                u.foot(
+                    s, [("W / S", "Browse reserves"), ("ENTER", "Substitute"), ("ESC", "Cancel")]
+                )
+            else:
+                u.foot(
+                    s,
+                    [("W / S", "Player"), ("ENTER", "Pick / swap"), ("A / D", "Starter")]
+                    + ([("B", "Bench")] if self.mode == "MANAGER" else [])
+                    + [("ESC", "Save lineup")],
+                )
+            return
+        if self.page == 2:
+            u.text(s, "RECENT GAMES", 597, 163, 26, u.AQUA)
+            for i, row in enumerate(d["history"][-12:][::-1]):
+                u.text(s, row, 610, 212 + i * 34, 21)
+        elif play:
+            u.text(
+                s, "PLAYOFF FIELD   /   " + sched.LEAGUES[self.page].upper(), 596, 163, 25, u.AQUA
+            )
+            for i, k in enumerate(d["pools"][self.page]):
+                u.text(
+                    s,
+                    getteam(k)["fullname"],
+                    603,
+                    223 + i * 57,
+                    24,
+                    u.GOLD if k == club else u.WHITE,
+                )
+            u.text(
+                s,
+                "Single elimination    •    Top two seeds get a bye",
+                600,
+                591,
+                18,
+                u.MUTED,
+                "body",
+            )
+        else:
+            league = sched.LEAGUES[self.page]
+            u.text(s, league.upper(), 598, 153, 24, u.AQUA)
+            u.right(s, "W           L          +/-", 1192, 154, 19, u.MUTED)
+            for i, k in enumerate(sched.rank(d, league)):
+                y = 191 + 29 * i
+                col = u.GOLD if k == club else u.WHITE
+                if i % 2:
+                    u.panel(s, (581, y - 13, 638, 28), u.PANEL)
+                u.text(s, str(i + 1).zfill(2), 598, y, 18, u.MUTED)
+                u.text(s, getteam(k)["fullname"], 644, y, 19, col, "body", width=318)
+                for j, num in enumerate((d["wins"][k], d["day"] - d["wins"][k], d["diff"][k])):
+                    u.right(s, num, 1040 + j * 78, y, 20, col)
+        keys = [("TAB", "Views"), ("N", "New"), ("ESC", "Back")]
+        if not d["finished"]:
+            keys = (
+                [
+                    ("ENTER", "Manage" if self.mode == "MANAGER" else "Play"),
+                    ("L", "Lineup"),
+                    ("M", "Sim"),
+                ]
+                + ([] if play else [("W", "Week"), ("F", "To playoffs")])
+                + keys
+            )
+        u.foot(s, keys)
+        if self.confirm:
+            u.board(
+                s,
+                "NEW RUN?",
+                "Choosing a new club will replace this mode’s saved run.",
+                ["N   KEEP RUN", "Y   CHOOSE CLUB"],
+                0,
+            )

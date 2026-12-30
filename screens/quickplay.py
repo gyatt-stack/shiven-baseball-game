@@ -1,9 +1,10 @@
-'''Quick Play with sim and box score.'''
+"""Live play with explicit pause, sim and exit actions."""
 
-import random
-import pygame
+import pygame as p
 
 from engine.gameplay import Gameplay
+from engine.manager import Manager
+from ui import style as ui
 
 
 class QuickPlayScreen:
@@ -12,116 +13,130 @@ class QuickPlayScreen:
         self.gameplay = None
 
     def resetgame(self):
-        self.gameplay = None
+        self.gameplay = (
+            Manager(self.game) if self.game.gamedata["mode"] == "MANAGER" else Gameplay(self.game)
+        )
+        self.game.sound("crowd", loop=True)
 
-    def preparegame(self):
-        userteam = self.game.gamedata.get("userteam")
-        cputeam = self.game.gamedata.get("cputeam")
-        difficulty = self.game.gamedata.get("difficulty", "VETERAN")
+    def leave(self):
+        self.game.stopcrowd()
+        self.game.changescreen(self.game.gamedata.get("return_to", "teamselect"))
 
-        if userteam is None or cputeam is None:
+    def actions(self):
+        a = self.gameplay
+        if a.m.done or (a.mode in ("CHALLENGE", "DERBY") and a.count >= 10):
+            return ["RESUME", "VIEW RESULTS"]
+        if a.solo:
+            return ["RESUME", "RESTART DRILL", "EXIT"]
+        options = ["RESUME", "SIM HALF INNING", "SIM TO FINAL"]
+        if a.m.side == 1 and not a.two and a.mode != "MANAGER" and a.state == "READY":
+            options += ["CALL BULLPEN"]
+        return options + ["EXIT GAME"]
+
+    def handleevent(self, e):
+        a = self.gameplay
+        if not a or a.done:
             return
+        if a.mode == "MANAGER" and e.type != p.KEYDOWN:
+            return
+        if (
+            e.type == p.MOUSEMOTION
+            and not a.paused
+            and not a.two
+            and a.state in ("READY", "PITCH", "WINDUP")
+        ):
+            v = a.aim if a.batting else a.target
+            if a.batting or a.state == "READY":
+                v.update(max(-140, min(140, e.pos[0] - 640)), max(-145, min(145, e.pos[1] - 446)))
+            return
+        if e.type == p.MOUSEBUTTONDOWN and e.button == 1 and not a.paused and not a.two:
+            a.act()
+            return
+        if e.type != p.KEYDOWN:
+            return
+        k = e.key
+        if k in (p.K_ESCAPE, p.K_p):
+            a.paused = not a.paused
+            a.choice = 0
+            return
+        if a.paused:
+            opts = self.actions()
+            a.choice = ui.nav(k, a.choice, len(opts))
+            if k in ui.OK:
+                a.paused = False
+                choice = opts[a.choice]
+                if choice.startswith("EXIT"):
+                    self.leave()
+                elif choice == "VIEW RESULTS":
+                    a.done = True
+                elif choice == "RESTART DRILL":
+                    self.game.stopcrowd()
+                    self.resetgame()
+                elif choice.startswith("SIM"):
+                    a.m.sim(half=choice == "SIM HALF INNING")
+                    a.done = a.m.done
+                    if not a.done:
+                        a.reset()
+                        if a.mode == "MANAGER":
+                            a.plan = 0
+                            a.hint = "Half inning simulated."
+                elif choice == "CALL BULLPEN" and a.m.relieve(0):
+                    a.reset()
+            return
+        if k == p.K_m and not a.solo and not a.m.done:
+            a.paused = True
+            a.choice = 2
+        elif a.mode == "MANAGER":
+            if k in ui.OK:
+                a.act()
+            elif not a.m.done:
+                a.plan = ui.nav(k, a.plan, len(a.options()))
+        elif k == p.K_b and a.can_steal:
+            a.steal()
+        elif k == p.K_r and a.state == "RESULT" and a.replay and a.exit_velocity:
+            a.state = "REPLAY"
+            a.clock = 0
+        elif k == p.K_TAB and a.mode == "PRACTICE":
+            a.practice_pitch = not a.practice_pitch
+            a.reset()
+        elif p.K_1 <= k <= p.K_4 and a.state == "READY" and (a.pitching or a.mode == "PRACTICE"):
+            a.kind = k - p.K_1
+        elif k in ui.OK or k == p.K_x:
+            if a.two and a.state == "READY" and k != p.K_RETURN:
+                return
+            if a.two and a.state == "PITCH" and k == p.K_RETURN:
+                return
+            if k != p.K_x or a.state == "PITCH":
+                a.act(power=k == p.K_x)
 
-        self.gameplay = Gameplay(userteam, cputeam, difficulty)
-
-    def simgame(self):
-        userteam = self.game.gamedata["userteam"]
-        cputeam = self.game.gamedata["cputeam"]
-
-        userruns = max(
-            0,
-            int(
-                random.gauss(
-                    4.2 + (userteam["overall"] - 85) * 0.11,
-                    2.1,
-                )
-            ),
-        )
-
-        cpuruns = max(
-            0,
-            int(
-                random.gauss(
-                    4.2 + (cputeam["overall"] - 85) * 0.11,
-                    2.1,
-                )
-            ),
-        )
-
-        while userruns == cpuruns:
-            if random.random() < (
-                userteam["overall"]
-                / (userteam["overall"] + cputeam["overall"])
-            ):
-                userruns += 1
+    def update(self, dt):
+        a = self.gameplay
+        if not a:
+            return
+        a.update(dt)
+        if a.done:
+            self.game.stopcrowd()
+            profile = self.game.profile
+            d = self.game.gamedata
+            if a.solo:
+                profile["best"] = max(profile["best"], a.hr)
+                profile["highscore"] = max(profile["highscore"], a.points)
+                profile["credits"] += 1
             else:
-                cpuruns += 1
+                won = a.m.runs[0] > a.m.runs[1]
+                if not a.two:
+                    profile["record"][int(not won)] += 1
+                profile["credits"] += 1 + int(won)
+                if d.get("return_to") == "league":
+                    self.game.screens["league"].complete(a.m.runs)
+            self.game.save()
+            self.game.screens["boxscore"].reset(a)
+            self.game.changescreen("boxscore")
 
-        self.game.gamedata["boxscore"] = {
-            "userteam": userteam["fullname"],
-            "cputeam": cputeam["fullname"],
-            "userruns": userruns,
-            "cpuruns": cpuruns,
-            "userhits": userruns + random.randint(3, 8),
-            "cpuhits": cpuruns + random.randint(3, 8),
-            "userhrs": random.randint(0, max(1, userruns // 2)),
-            "cpuhrs": random.randint(0, max(1, cpuruns // 2)),
-            "userdoubles": random.randint(0, 3),
-            "cpudoubles": random.randint(0, 3),
-            "usertriples": random.randint(0, 1),
-            "cputriples": random.randint(0, 1),
-            "winner": (
-                userteam["fullname"]
-                if userruns > cpuruns
-                else cputeam["fullname"]
-            ),
-        }
-
-    def handleevent(self, event):
-        if event.type == pygame.KEYDOWN:
-            if event.key == pygame.K_ESCAPE:
-                self.game.changescreen("teamselect")
-                return
-
-            if event.key == pygame.K_m:
-                self.simgame()
-                self.game.changescreen("boxscore")
-                return
-
-        if self.gameplay is None:
-            self.preparegame()
-
-        if self.gameplay is not None:
-            self.gameplay.handleevent(event)
-
-    def update(self, deltatime):
-        if self.gameplay is None:
-            self.preparegame()
-
-        if self.gameplay is not None:
-            self.gameplay.update(deltatime)
-
-            if self.gameplay.finished:
-                self.game.gamedata["boxscore"] = self.gameplay.boxscore()
-                self.game.changescreen("boxscore")
-
-    def draw(self, screen):
-        if self.gameplay is None:
-            self.preparegame()
-
-        if self.gameplay is None:
-            screen.fill((3, 14, 35))
-            return
-
-        self.gameplay.draw(screen)
-
-        font = pygame.font.SysFont("arial", 16, bold=True)
-        text = font.render("M: SIM GAME", True, (245, 190, 45))
-
-        screen.blit(
-            text,
-            (
-                screen.get_width() - text.get_width() - 25,
-                25,
-            ),
-        )
+    def draw(self, s):
+        a = self.gameplay
+        a.draw(s)
+        if a.paused:
+            ui.board(
+                s, "TIME OUT", "Choose an action    /    Esc to resume", self.actions(), a.choice
+            )

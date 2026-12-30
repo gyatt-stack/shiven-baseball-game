@@ -1,519 +1,135 @@
-"""
-Team selection screen for Diamond Dynasty Legends.
-"""
-
-import pygame
+import pygame as p
 
 from data.players import gethitters, getrotation
 from data.teams import getrankedteams
-
-
-NAVY = (3, 14, 35)
-GOLD = (245, 190, 45)
-WHITE = (245, 247, 250)
-GRAY = (150, 165, 185)
+from ui import style as u
 
 
 class TeamSelectScreen:
     def __init__(self, game):
         self.game = game
         self.teams = getrankedteams()
-        self.userindex = 0
-        self.cpuindex = 1
-        self.selecting = "USER"
+        self.ids = [0, 1]
+        self.active = 0
+        self.mode = "QUICK"
 
-        self.titlefont = pygame.font.SysFont(
-            "arialblack",
-            46,
-            bold=True,
-        )
-        self.teamfont = pygame.font.SysFont(
-            "arialblack",
-            38,
-            bold=True,
-        )
-        self.normalfont = pygame.font.SysFont(
-            "arial",
-            21,
-            bold=True,
-        )
-        self.smallfont = pygame.font.SysFont(
-            "arial",
-            16,
-            bold=True,
-        )
-
-    def handleevent(self, event):
-        if event.type != pygame.KEYDOWN:
-            return
-
-        if event.key == pygame.K_ESCAPE:
-            self.game.changescreen("mainmenu")
-
-        elif event.key == pygame.K_TAB:
-            self.selecting = (
-                "CPU"
-                if self.selecting == "USER"
-                else "USER"
-            )
-
-        elif event.key in (
-            pygame.K_LEFT,
-            pygame.K_a,
-        ):
-            self.changeteam(-1)
-
-        elif event.key in (
-            pygame.K_RIGHT,
-            pygame.K_d,
-        ):
-            self.changeteam(1)
-
-        elif event.key in (
-            pygame.K_RETURN,
-            pygame.K_SPACE,
-        ):
-            self.startgame()
-
-    def changeteam(self, direction):
-        if not self.teams:
-            return
-
-        if self.selecting == "USER":
-            self.userindex = (
-                self.userindex + direction
-            ) % len(self.teams)
-
-            if self.userindex == self.cpuindex:
-                self.cpuindex = (
-                    self.cpuindex + direction
-                ) % len(self.teams)
-        else:
-            self.cpuindex = (
-                self.cpuindex + direction
-            ) % len(self.teams)
-
-            if self.cpuindex == self.userindex:
-                self.cpuindex = (
-                    self.cpuindex + direction
-                ) % len(self.teams)
-
-    def startgame(self):
-        if not self.teams:
-            return
-
-        self.game.gamedata = {
-            "userteam": self.teams[self.userindex],
-            "cputeam": self.teams[self.cpuindex],
-        }
-
-        self.game.changescreen("difficulty")
-
-    def update(self, deltatime):
+    def update(self, dt):
         pass
 
-    def draw(self, screen):
-        width, height = screen.get_size()
-        screen.fill(NAVY)
+    def open(self, mode):
+        self.mode = mode
+        self.active = 0
+        self.pick_hitter = mode in ("PRACTICE", "DERBY")
+        self.hitter_index = 0
+        self.solo = mode in ("PRACTICE", "DERBY", "MANAGER", "SEASON", "CUP")
+        self.game.changescreen("teamselect")
 
-        pygame.draw.circle(
-            screen,
-            (10, 43, 78),
-            (
-                width // 2,
-                height // 2,
-            ),
-            int(width * 0.45),
-        )
-
-        pygame.draw.line(
-            screen,
-            GOLD,
-            (
-                width // 2,
-                int(height * 0.18),
-            ),
-            (
-                width // 2,
-                int(height * 0.86),
-            ),
-            3,
-        )
-
-        title = self.titlefont.render(
-            "TEAM SELECT",
-            True,
-            WHITE,
-        )
-
-        screen.blit(
-            title,
-            title.get_rect(
-                center=(
-                    width // 2,
-                    55,
-                )
-            ),
-        )
-
-        versus = self.titlefont.render(
-            "VS",
-            True,
-            GOLD,
-        )
-
-        screen.blit(
-            versus,
-            versus.get_rect(
-                center=(
-                    width // 2,
-                    height // 2,
-                )
-            ),
-        )
-
-        if not self.teams:
-            error = self.normalfont.render(
-                "No teams found in data/teams.py",
-                True,
-                WHITE,
-            )
-
-            screen.blit(
-                error,
-                error.get_rect(
-                    center=(
-                        width // 2,
-                        height // 2,
-                    )
-                ),
-            )
+    def handleevent(self, e):
+        if e.type != p.KEYDOWN:
             return
+        k = e.key
+        if k in u.BACK:
+            self.game.changescreen("mainmenu")
+        elif k in (p.K_TAB,) + u.UP + u.DOWN and not self.solo:
+            self.active ^= 1
+        elif self.pick_hitter and k in u.UP + u.DOWN:
+            self.hitter_index = u.nav(k, self.hitter_index, 9)
+            self.game.sound("menu_move")
+        elif k in u.LEFT + u.RIGHT + (p.K_r,):
+            i = self.active
+            d = -1 if k in u.LEFT else 1
+            if k == p.K_r:
+                import random
 
-        self.drawteampanel(
-            screen,
-            self.teams[self.userindex],
-            pygame.Rect(
-                int(width * 0.04),
-                int(height * 0.18),
-                int(width * 0.43),
-                int(height * 0.68),
-            ),
-            "YOUR TEAM",
-            self.selecting == "USER",
-        )
-
-        self.drawteampanel(
-            screen,
-            self.teams[self.cpuindex],
-            pygame.Rect(
-                int(width * 0.53),
-                int(height * 0.18),
-                int(width * 0.43),
-                int(height * 0.68),
-            ),
-            "CPU TEAM",
-            self.selecting == "CPU",
-        )
-
-        controls = self.smallfont.render(
-            "LEFT / RIGHT: CHANGE    TAB: SWITCH SIDE    ENTER: START    ESC: BACK",
-            True,
-            WHITE,
-        )
-
-        screen.blit(
-            controls,
-            controls.get_rect(
-                center=(
-                    width // 2,
-                    height - 28,
-                )
-            ),
-        )
-
-    def drawteampanel(
-        self,
-        screen,
-        team,
-        rect,
-        label,
-        selected,
-    ):
-        pygame.draw.rect(
-            screen,
-            (8, 24, 46),
-            rect,
-            border_radius=18,
-        )
-
-        pygame.draw.rect(
-            screen,
-            GOLD if selected else team["secondary"],
-            rect,
-            width=5 if selected else 3,
-            border_radius=18,
-        )
-
-        labeltext = self.smallfont.render(
-            label,
-            True,
-            GOLD if selected else GRAY,
-        )
-
-        screen.blit(
-            labeltext,
-            (
-                rect.x + 22,
-                rect.y + 18,
-            ),
-        )
-
-        ranktext = self.normalfont.render(
-            "LEAGUE RANK #"
-            + str(team["ranking"]),
-            True,
-            GOLD if team["ranking"] == 1 else WHITE,
-        )
-
-        screen.blit(
-            ranktext,
-            (
-                rect.right
-                - ranktext.get_width()
-                - 22,
-                rect.y + 16,
-            ),
-        )
-
-        logocenter = (
-            rect.centerx,
-            rect.y + 130,
-        )
-
-        pygame.draw.circle(
-            screen,
-            team["primary"],
-            logocenter,
-            72,
-        )
-
-        pygame.draw.circle(
-            screen,
-            team["secondary"],
-            logocenter,
-            72,
-            width=10,
-        )
-
-        pygame.draw.circle(
-            screen,
-            team["accent"],
-            logocenter,
-            58,
-            width=4,
-        )
-
-        abbreviation = self.teamfont.render(
-            team["abbr"],
-            True,
-            team["accent"],
-        )
-
-        screen.blit(
-            abbreviation,
-            abbreviation.get_rect(
-                center=logocenter
-            ),
-        )
-
-        city = self.normalfont.render(
-            team["city"].upper(),
-            True,
-            GRAY,
-        )
-
-        screen.blit(
-            city,
-            city.get_rect(
-                center=(
-                    rect.centerx,
-                    rect.y + 220,
-                )
-            ),
-        )
-
-        name = self.teamfont.render(
-            team["name"].upper(),
-            True,
-            WHITE,
-        )
-
-        screen.blit(
-            name,
-            name.get_rect(
-                center=(
-                    rect.centerx,
-                    rect.y + 262,
-                )
-            ),
-        )
-
-        stadium = self.smallfont.render(
-            team["stadium"],
-            True,
-            team["secondary"],
-        )
-
-        screen.blit(
-            stadium,
-            stadium.get_rect(
-                center=(
-                    rect.centerx,
-                    rect.y + 304,
-                )
-            ),
-        )
-
-        ratings = [
-            ("OVERALL", team["overall"]),
-            ("OFFENSE", team["offense"]),
-            ("PITCHING", team["pitching"]),
-            ("DEFENSE", team["defense"]),
-            ("SPEED", team["speed"]),
-        ]
-
-        starty = rect.y + 345
-
-        for index, (ratinglabel, value) in enumerate(
-            ratings
-        ):
-            self.drawrating(
-                screen,
-                rect.x + 28,
-                starty + index * 38,
-                rect.width - 56,
-                ratinglabel,
-                value,
-                team,
+                self.ids[i] = random.randrange(len(self.teams))
+            else:
+                self.ids[i] = (self.ids[i] + d) % 30
+            if self.ids[0] == self.ids[1]:
+                self.ids[1 - i] = (self.ids[1 - i] + d) % 30
+            self.game.sound("menu_move")
+        elif k in u.OK:
+            first, second = (self.teams[i] for i in self.ids)
+            if self.mode in ("MANAGER", "CUP", "SEASON"):
+                self.game.screens["league"].new(first)
+                return
+            self.game.gamedata = dict(
+                mode=self.mode,
+                userteam=first,
+                hitter_index=self.hitter_index,
+                cputeam=second,
+                innings=self.game.profile["innings"],
+                difficulty=self.game.profile["difficulty"],
             )
+            if self.solo:
+                self.game.start()
+            else:
+                self.game.changescreen("difficulty")
 
-        self.drawstarplayers(
-            screen,
-            team,
-            rect,
+    def draw(self, s):
+        u.head(
+            s,
+            "CHOOSE YOUR CLUB" if self.solo else "SET THE MATCHUP",
+            self.mode + "    /    30 CLUBS",
         )
-
-    def drawrating(
-        self,
-        screen,
-        x,
-        y,
-        width,
-        label,
-        value,
-        team,
-    ):
-        labeltext = self.smallfont.render(
-            label,
-            True,
-            WHITE,
-        )
-
-        valuetext = self.smallfont.render(
-            str(value),
-            True,
-            GOLD if value >= 95 else WHITE,
-        )
-
-        screen.blit(
-            labeltext,
-            (x, y),
-        )
-
-        screen.blit(
-            valuetext,
-            (
-                x + width - valuetext.get_width(),
-                y,
-            ),
-        )
-
-        pygame.draw.rect(
-            screen,
-            (35, 48, 65),
-            pygame.Rect(
-                x,
-                y + 22,
-                width,
-                8,
-            ),
-            border_radius=4,
-        )
-
-        pygame.draw.rect(
-            screen,
-            team["secondary"],
-            pygame.Rect(
-                x,
-                y + 22,
-                int(width * value / 100),
-                8,
-            ),
-            border_radius=4,
-        )
-
-    def drawstarplayers(
-        self,
-        screen,
-        team,
-        rect,
-    ):
-        hitters = gethitters(team["abbr"])
-        pitchers = getrotation(team["abbr"])
-
-        stars = []
-
-        if hitters:
-            stars.extend(
-                sorted(
-                    hitters,
-                    key=lambda player: player["overall"],
-                    reverse=True,
-                )[:2]
+        for i, idx in enumerate(self.ids):
+            if i == 1 and self.solo:
+                u.panel(s, (657, 135, 570, 494), u.NAVY)
+                t = self.teams[self.ids[0]]
+                u.text(
+                    s,
+                    "CHOOSE YOUR HITTER" if self.pick_hitter else "STARTING NINE",
+                    686,
+                    171,
+                    32,
+                    u.WHITE,
+                    "display",
+                )
+                u.right(s, "CON    POW    SPD", 1198, 171, 18, u.AQUA)
+                for j, h in enumerate(gethitters(t["abbr"])):
+                    y = 222 + j * 41
+                    if self.pick_hitter and self.hitter_index == j:
+                        u.panel(s, (674, y - 19, 535, 38), u.PANEL, u.AQUA)
+                    u.text(s, f"{j + 1}    {h['position']}", 687, y, 19, u.MUTED)
+                    u.text(s, h["name"], 756, y, 21, u.WHITE, "body")
+                    for a, key in enumerate(("contact", "power", "speed")):
+                        u.mid(s, h[key], 1097 + a * 44, y, 21, u.GOLD)
+                continue
+            t = self.teams[idx]
+            x = 52 + i * 605
+            u.panel(s, (x, 135, 570, 494), u.NAVY, u.FIRE if i == self.active else u.LINE)
+            if i == self.active:
+                u.slant(s, (x + 16, 145, 155, 39), u.FIRE)
+            tag = (
+                "YOUR CLUB"
+                if self.solo
+                else ("PLAYER 1", "PLAYER 2")[i]
+                if self.mode == "VERSUS"
+                else ("YOU  /  AWAY", "CPU  /  HOME")[i]
             )
-
-        if pitchers:
-            stars.append(pitchers[0])
-
-        title = self.smallfont.render(
-            "STAR PLAYERS",
-            True,
-            GOLD,
-        )
-
-        screen.blit(
-            title,
-            (
-                rect.x + 28,
-                rect.bottom - 112,
-            ),
-        )
-
-        for index, player in enumerate(stars[:3]):
-            playertext = self.smallfont.render(
-                player["name"]
-                + "  "
-                + str(player["overall"])
-                + " OVR",
-                True,
-                WHITE,
+            u.mid(s, tag, x + 93, 164, 21, u.INK if i == self.active else u.MUTED)
+            u.right(s, "RANK   " + str(t["ranking"]).zfill(2), x + 537, 165, 22, u.AQUA)
+            u.emblem(s, t, x + 94, 272, 63)
+            u.text(s, t["city"].upper(), x + 179, 218, 24, u.MUTED)
+            u.text(s, t["name"].upper(), x + 176, 269, 57, u.WHITE, "display", width=360)
+            u.text(s, t["stadium"], x + 179, 319, 18, u.AQUA, "body", width=350)
+            for j, r in enumerate(("offense", "pitching", "defense", "speed")):
+                y = 382 + j * 38
+                u.text(s, r.upper(), x + 37, y, 20)
+                u.meter(s, x + 147, y - 4, 310, t[r], color=u.AQUA if j % 2 == 0 else u.FIRE)
+                u.right(s, t[r], x + 529, y, 23)
+            u.text(s, "ACE", x + 38, 559, 18, u.MUTED)
+            u.text(s, getrotation(t["abbr"])[0]["name"], x + 100, 558, 22)
+            u.text(s, "OVR", x + 400, 560, 20, u.GOLD)
+            u.right(s, t["overall"], x + 536, 556, 56, u.GOLD, "display")
+        u.foot(
+            s,
+            [("A / D", "Change club")]
+            + (
+                [("W / S", "Hitter")]
+                if self.pick_hitter
+                else []
+                if self.solo
+                else [("TAB", "Switch sides")]
             )
-
-            screen.blit(
-                playertext,
-                (
-                    rect.x + 28,
-                    rect.bottom - 82 + index * 23,
-                ),
-            )
+            + [("R", "Random"), ("ENTER", "Continue"), ("ESC", "Back")],
+        )

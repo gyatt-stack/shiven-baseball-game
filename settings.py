@@ -7,6 +7,3 @@ HEIGHT = 720
 FPS = 60
 
 TITLE = "Diamond Dynasty Legends"
-
-# Start the game in fullscreen.
-FULLSCREEN = True

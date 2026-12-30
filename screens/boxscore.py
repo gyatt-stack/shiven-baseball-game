@@ -1,352 +1,129 @@
-'''Full player-by-player final box score.'''
+import pygame as p
 
-import pygame
+from ui import style as u
 
 
 class BoxScoreScreen:
     def __init__(self, game):
         self.game = game
 
-        self.titlefont = pygame.font.SysFont(
-            "arialblack",
-            46,
-            bold=True,
-        )
+    def reset(self, a):
+        self.a = a
+        self.tab = 0
+        self.league = self.game.gamedata.get("return_to") == "league"
 
-        self.normalfont = pygame.font.SysFont(
-            "arial",
-            20,
-            bold=True,
-        )
-
-        self.smallfont = pygame.font.SysFont(
-            "consolas",
-            15,
-            bold=True,
-        )
-
-        self.options = [
-            "PLAY AGAIN",
-            "SIM GAME",
-            "RETURN TO MENU",
-        ]
-
-        self.selected = 0
-        self.teamtab = 0
-
-    def handleevent(self, event):
-        if event.type != pygame.KEYDOWN:
+    def handleevent(self, e):
+        if e.type != p.KEYDOWN:
             return
+        if e.key in u.LEFT + u.RIGHT + (p.K_TAB,):
+            self.tab = (self.tab + 1) % 2
+        elif e.key == p.K_r and not self.league:
+            self.game.start()
+        elif e.key in u.OK + u.BACK:
+            self.game.changescreen("league" if self.league else "mainmenu")
 
-        if event.key in (
-            pygame.K_LEFT,
-            pygame.K_a,
-            pygame.K_TAB,
-        ):
-            self.teamtab = (
-                self.teamtab + 1
-            ) % 2
-
-        elif event.key in (
-            pygame.K_RIGHT,
-            pygame.K_d,
-        ):
-            self.teamtab = (
-                self.teamtab + 1
-            ) % 2
-
-        elif event.key in (
-            pygame.K_UP,
-            pygame.K_w,
-        ):
-            self.selected = (
-                self.selected - 1
-            ) % len(self.options)
-
-        elif event.key in (
-            pygame.K_DOWN,
-            pygame.K_s,
-        ):
-            self.selected = (
-                self.selected + 1
-            ) % len(self.options)
-
-        elif event.key in (
-            pygame.K_RETURN,
-            pygame.K_SPACE,
-        ):
-            option = self.options[
-                self.selected
-            ]
-
-            if option == "PLAY AGAIN":
-                self.game.changescreen(
-                    "difficulty"
-                )
-
-            elif option == "SIM GAME":
-                self.game.screens[
-                    "quickplay"
-                ].simgame()
-
-            else:
-                self.game.changescreen(
-                    "mainmenu"
-                )
-
-    def update(self, deltatime):
+    def update(self, dt):
         pass
 
-    def draw(self, screen):
-        width, height = (
-            screen.get_size()
-        )
-
-        screen.fill(
-            (3, 14, 35)
-        )
-
-        data = self.game.gamedata.get(
-            "boxscore",
-            {},
-        )
-
-        title = self.titlefont.render(
-            "FINAL BOX SCORE",
-            True,
-            (245, 247, 250),
-        )
-
-        screen.blit(
-            title,
-            title.get_rect(
-                center=(
-                    width // 2,
-                    48,
+    def draw(self, s):
+        a = self.a
+        if a.solo:
+            u.head(
+                s,
+                "DERBY RESULTS" if a.mode == "DERBY" else "FRIEND CHALLENGE",
+                "+1 PACK CREDIT",
+                "storm",
+            )
+            d = self.game.gamedata
+            title = (
+                "CHALLENGE WON"
+                if a.mode == "CHALLENGE" and a.points > d["target"]
+                else "TOTAL DISTANCE"
+            )
+            u.mid(s, title, 640, 197, 33, u.AQUA)
+            u.mid(s, f"{a.points:,} FT", 640, 307, 151, u.WHITE, "display")
+            u.mid(
+                s,
+                f"{a.hr} HOME RUNS    /    LONGEST {a.longest} FT    /    BEST {self.game.profile['highscore']:,} FT",
+                640,
+                422,
+                29,
+                u.GOLD,
+            )
+            if a.mode == "CHALLENGE":
+                u.mid(
+                    s, f"YOUR CODE     {a.seed:04d}-{a.points:04d}", 640, 514, 45, u.FIRE, "display"
                 )
-            ),
-        )
-
-        score = self.normalfont.render(
-            data.get(
-                "userteam",
-                "USER",
-            )
-            + " "
-            + str(
-                data.get(
-                    "userruns",
-                    0,
+                u.mid(
+                    s,
+                    f"Share this code so a friend can face the same pitches. Target was {d['target']} ft.",
+                    640,
+                    570,
+                    20,
+                    u.WHITE,
+                    "body",
                 )
+        else:
+            m = a.m
+            win = int(m.runs[1] > m.runs[0])
+            u.head(
+                s,
+                m.teams[win]["name"].upper() + " WIN",
+                f"FINAL     /     +{2 - win} PACK CREDIT" + ("S" if not win else ""),
+                "diamond",
             )
-            + "   -   "
-            + data.get(
-                "cputeam",
-                "CPU",
-            )
-            + " "
-            + str(
-                data.get(
-                    "cpuruns",
-                    0,
+            u.panel(s, (53, 128, 1174, 148), u.NAVY)
+            start = max(0, m.inning - 9)
+            for j in range(start, m.inning):
+                u.mid(s, j + 1, 425 + 63 * (j - start), 150, 18, u.MUTED)
+            u.mid(s, "R", 1052, 150, 20, u.AQUA)
+            u.mid(s, "H", 1162, 150, 20, u.AQUA)
+            for i, t in enumerate(m.teams):
+                y = 192 + 50 * i
+                u.text(
+                    s,
+                    t["fullname"].upper(),
+                    78,
+                    y,
+                    28,
+                    u.GOLD if i == win else u.WHITE,
+                    "display",
+                    width=300,
                 )
-            ),
-            True,
-            (245, 190, 45),
-        )
-
-        screen.blit(
-            score,
-            score.get_rect(
-                center=(
-                    width // 2,
-                    90,
-                )
-            ),
-        )
-
-        players = (
-            data.get(
-                "userplayers",
-                [],
-            )
-            if self.teamtab == 0
-            else data.get(
-                "cpuplayers",
-                [],
-            )
-        )
-
-        teamname = (
-            data.get(
-                "userteam",
-                "USER",
-            )
-            if self.teamtab == 0
-            else data.get(
-                "cputeam",
-                "CPU",
-            )
-        )
-
-        panel = pygame.Rect(
-            width * 0.06,
-            height * 0.17,
-            width * 0.88,
-            height * 0.56,
-        )
-
-        pygame.draw.rect(
-            screen,
-            (8, 27, 54),
-            panel,
-            border_radius=16,
-        )
-
-        pygame.draw.rect(
-            screen,
-            (245, 190, 45),
-            panel,
-            width=3,
-            border_radius=16,
-        )
-
-        tab = self.normalfont.render(
-            teamname
-            + "   [TAB / LEFT / RIGHT TO SWITCH]",
-            True,
-            (245, 190, 45),
-        )
-
-        screen.blit(
-            tab,
-            (
-                panel.x + 24,
-                panel.y + 18,
-            ),
-        )
-
-        header = self.smallfont.render(
-            "PLAYER                 POS  AB   H  HR  RBI   R  2B  3B  SO",
-            True,
-            (245, 247, 250),
-        )
-
-        screen.blit(
-            header,
-            (
-                panel.x + 24,
-                panel.y + 58,
-            ),
-        )
-
-        for index, player in enumerate(
-            players[:12]
-        ):
-            line = (
-                f"{player.get('name', 'Player')[:21]:<21} "
-                f"{player.get('position', ''):<3} "
-                f"{player.get('ab', 0):>3} "
-                f"{player.get('h', 0):>3} "
-                f"{player.get('hr', 0):>3} "
-                f"{player.get('rbi', 0):>4} "
-                f"{player.get('r', 0):>3} "
-                f"{player.get('double', 0):>3} "
-                f"{player.get('triple', 0):>3} "
-                f"{player.get('so', 0):>3}"
-            )
-
-            text = self.smallfont.render(
-                line,
-                True,
-                (
-                    (245, 247, 250)
-                    if index % 2 == 0
-                    else (175, 188, 205)
-                ),
-            )
-
-            screen.blit(
-                text,
-                (
-                    panel.x + 24,
-                    panel.y + 90 + index * 27,
-                ),
-            )
-
-        startx = width * 0.16
-        buttony = height * 0.79
-        buttonwidth = width * 0.21
-
-        for index, option in enumerate(
-            self.options
-        ):
-            rect = pygame.Rect(
-                startx
-                + index
-                * (
-                    buttonwidth + 28
-                ),
-                buttony,
-                buttonwidth,
-                48,
-            )
-
-            selected = (
-                index
-                == self.selected
-            )
-
-            pygame.draw.rect(
-                screen,
-                (30, 105, 190)
-                if selected
-                else (10, 31, 58),
-                rect,
-                border_radius=9,
-            )
-
-            pygame.draw.rect(
-                screen,
-                (245, 190, 45)
-                if selected
-                else (75, 95, 120),
-                rect,
-                width=3
-                if selected
-                else 1,
-                border_radius=9,
-            )
-
-            text = self.normalfont.render(
-                option,
-                True,
-                (245, 247, 250),
-            )
-
-            screen.blit(
-                text,
-                text.get_rect(
-                    center=rect.center
-                ),
-            )
-
-        winner = self.normalfont.render(
-            "Winner: "
-            + data.get(
-                "winner",
-                "TBD",
-            ),
-            True,
-            (245, 190, 45),
-        )
-
-        screen.blit(
-            winner,
-            winner.get_rect(
-                center=(
-                    width // 2,
-                    height - 42,
-                )
-            ),
+                for j in range(start, m.inning):
+                    u.mid(
+                        s,
+                        m.lines[i][j] if j < len(m.lines[i]) else "X",
+                        425 + 63 * (j - start),
+                        y,
+                        26,
+                    )
+                u.mid(s, m.runs[i], 1052, y, 32, u.AQUA)
+                u.mid(s, m.hits[i], 1162, y, 26)
+            u.panel(s, (53, 289, 1174, 349), u.NAVY)
+            u.text(s, m.teams[self.tab]["abbr"] + "    /    BATTING", 80, 315, 22, u.AQUA)
+            for j, key in enumerate(("AB", "R", "H", "2B", "3B", "HR", "RBI", "BB", "SO")):
+                u.mid(s, key, 475 + j * 87, 315, 20, u.MUTED)
+            for i, rec in enumerate(m.stats[self.tab]):
+                y = 353 + 32 * i
+                if i % 2:
+                    u.panel(s, (70, y - 14, 1132, 31), u.PANEL)
+                u.text(s, rec["position"], 85, y, 18, u.MUTED)
+                u.text(s, rec["name"], 148, y, 19, u.WHITE, "body", width=246)
+                for j, key in enumerate(
+                    ("ab", "r", "h", "double", "triple", "hr", "rbi", "bb", "so")
+                ):
+                    u.mid(
+                        s,
+                        rec[key],
+                        475 + j * 87,
+                        y,
+                        21,
+                        u.GOLD if rec[key] and key in ("hr", "rbi") else u.WHITE,
+                    )
+        u.foot(
+            s,
+            [("ENTER", "Return to season" if self.league else "Main menu")]
+            + ([] if a.solo else [("TAB", "Other lineup")])
+            + ([] if self.league else [("R", "Play again")]),
         )

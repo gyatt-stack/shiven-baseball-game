@@ -1,0 +1,226 @@
+"""Player lock advances the same live box score used by Quick Play."""
+
+import pygame as p
+
+from career.progression import LEVELS
+from data.players import gethitters
+from data.teams import getrankedteams, getteam
+from engine.fielding import FlyBall
+from engine.gameplay import Gameplay
+from engine.rules import clamp, computer, make_pitch
+from ui import ballpark as park
+from ui import style as u
+
+
+class PlayerLock(Gameplay):
+    def __init__(self, game, d, ratings, starts, full=False):
+        self.bats = d["role"] != "STARTING PITCHER"
+        self.starts = starts
+        self.full = full and starts
+        self.catches = self.steals = 0
+        self.ratings = ratings
+        self.field_pos = (
+            d["position"]
+            if d["position"] in park.SPOTS and d["position"] not in ("C", "P")
+            else "CF"
+        )
+        self.throws = set()
+        self.fielded = set()
+        self.run_choices = set()
+        self.name = d["first_name"] + " " + d["last_name"]
+        team = getteam(d.get("club")) or getrankedteams()[12]
+        other = [t for t in getrankedteams() if t != team][
+            (d["record_wins"] + d["record_losses"] + 7) % 29
+        ]
+        d1 = dict(team)
+        if d["career_phase"] not in (*LEVELS, "POSTSEASON"):
+            d1.update(abbr="UNI" if d["career_phase"] == "COLLEGE" else "RAV", fullname=d["school"])
+        line = list(gethitters(team["abbr"]))
+        penalty = max(0, 45 - d["energy"]) // 3
+        if self.bats:
+            line[0] = dict(
+                line[0],
+                name=self.name,
+                position=self.field_pos,
+                contact=ratings["CON"] - penalty,
+                power=ratings["POW"] - penalty,
+                speed=ratings["SPD"] - penalty,
+            )
+        setup = dict(
+            mode="CAREER",
+            userteam=team,
+            cputeam=other,
+            innings=9 if d["career_phase"] in (*LEVELS, "POSTSEASON") else 7,
+            lineups=[line, gethitters(other["abbr"])],
+            difficulty=game.profile["difficulty"],
+        )
+        super().__init__(game, setup)
+        if self.bats:
+            d1["defense"] = clamp(d1["defense"] + round((ratings["ARM"] - 75) * 0.16), 35, 99)
+        self.m.teams = (d1, other)
+        if starts:
+            self.m.staff[0][0] = dict(
+                self.m.staff[0][0],
+                name=self.name,
+                control=ratings["CTL"] - penalty,
+                velocity=ratings["VEL"] - penalty,
+            )
+        self.seek()
+
+    def seek(self):
+        """Simulate teammates. Only stop when this character has control."""
+        m = self.m
+        while not m.done:
+            if m.side == 0 and self.bats:
+                if m.order[0] == 0:
+                    break
+                if (
+                    m.bases[0] == 0
+                    and m.bases[1] is None
+                    and len(m.history) not in self.run_choices
+                ):
+                    self.run_choices.add(len(m.history))
+                    self.reset()
+                    self.state = "STEAL"
+                    return
+            if m.side == 1:
+                if (
+                    self.starts
+                    and m.pitcher_index[0] == 0
+                    and (self.full or (m.inning % 2 and m.inning not in self.throws))
+                ):
+                    break
+                if (
+                    self.bats
+                    and not self.full
+                    and m.inning in (2, 5, 8)
+                    and m.inning not in self.fielded
+                ):
+                    self.fielded.add(m.inning)
+                    self.reset()
+                    self.state = "DEFENSE"
+                    self.fly = FlyBall(
+                        self.field_pos, self.ratings["SPD"], self.ratings["FLD"], m.rng, self.skill
+                    )
+                    return
+            pitch = make_pitch(m.rng, m.pitcher)
+            outcome, _ = computer(
+                m.rng, pitch, m.hitter, m.teams[1 - m.side]["defense"], tired=m.fatigue
+            )
+            m.record(outcome)
+        if m.done:
+            self.done = True
+        else:
+            self.reset()
+
+    def resolve(self):
+        inning = self.m.inning
+        count = len(self.m.history)
+        super().resolve()
+        if not self.batting and len(self.m.history) != count:
+            self.throws.add(inning)
+
+    def act(self, power=False):
+        if self.state == "RESULT":
+            self.seek()
+        elif self.state == "DEFENSE":
+            self.fly.dive_for_ball()
+        elif self.state == "STEAL":
+            self.attempt_run(False)
+        else:
+            super().act(power)
+
+    def attempt_run(self, go):
+        m = self.m
+        if go:
+            safe = m.steal_second(self.ratings["SPD"])
+            self.steals += int(bool(safe))
+            self.game.sound("safe_call" if safe else "out_call")
+            self.message = m.last
+            self.state = "RESULT"
+        else:
+            self.seek()
+
+    def update(self, dt):
+        if self.paused or self.done:
+            return
+        if self.state != "DEFENSE":
+            return super().update(dt)
+        caught = self.fly.update(dt, p.key.get_pressed())
+        if caught is not None:
+            self.catches += int(caught)
+            self.m.record("FLY OUT" if caught else "SINGLE")
+            self.game.sound("glove_pop" if caught else "safe_call")
+            self.message = (
+                "DIVING CATCH" if caught and self.fly.dive else "CATCH" if caught else "BASE HIT"
+            )
+            self.feedback = "Defense   /   " + self.field_pos
+            self.state = "FIELD_RESULT"
+
+    def handle(self, e):
+        if self.done:
+            return
+        if (
+            e.type == p.MOUSEMOTION
+            and self.state in ("READY", "PITCH", "WINDUP")
+            and not self.paused
+        ):
+            if self.pitching and self.state != "READY":
+                return
+            vec = self.aim if self.attack else self.target
+            vec.update(clamp(e.pos[0] - 640, -145, 145), clamp(e.pos[1] - 446, -145, 145))
+            return
+        if e.type != p.KEYDOWN:
+            return
+        k = e.key
+        if k in (p.K_ESCAPE, p.K_p):
+            self.paused = not self.paused
+            self.choice = 0
+            return
+        if self.paused:
+            self.choice = u.nav(k, self.choice, 3)
+            if k in u.OK:
+                self.paused = False
+                if self.choice == 1:
+                    self.m.sim()
+                    self.done = True
+                if self.choice == 2:
+                    return "ABANDON"
+            return
+        if self.state == "STEAL" and k == p.K_s:
+            self.attempt_run(True)
+        elif self.state == "FIELD_RESULT" and k in u.OK:
+            self.seek()
+        elif k == p.K_r and self.state == "RESULT" and self.replay and self.exit_velocity:
+            self.state = "REPLAY"
+            self.clock = 0
+        elif k in u.OK or k == p.K_x:
+            self.act(k == p.K_x)
+        elif self.state == "READY" and p.K_1 <= k <= p.K_4:
+            self.kind = k - p.K_1
+
+    def draw(self, s):
+        m = self.m
+        if self.state in ("DEFENSE", "FIELD_RESULT", "STEAL"):
+            if self.state == "STEAL":
+                park.overhead(s, park.BASES[0], park.BASES[0], 0, "", m.bases)
+                park.callout(
+                    s, "STEAL SECOND?", f"Speed  {self.ratings['SPD']}     /     {m.outs} outs"
+                )
+                park.instructions(s, "S   Steal second    /    ENTER   Hold", "ESC   Pause")
+            else:
+                self.fly.draw(s, m.bases)
+                if self.state == "FIELD_RESULT":
+                    park.callout(s, self.message, self.feedback)
+                    park.instructions(s, "ENTER   Continue", f"{self.field_pos}   /   {self.name}")
+            park.score(s, m.teams, m.runs, m.inning, m.side, (m.balls, m.strikes), m.outs, m.bases)
+        else:
+            super().draw(s)
+        if self.paused:
+            u.board(
+                s,
+                "PLAYER LOCK",
+                "Leaving rolls back this game only.",
+                ["RESUME", "SIM TO FINAL", "LEAVE WITHOUT SAVING"],
+                self.choice,
+            )

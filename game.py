@@ -1,132 +1,130 @@
-"""
-Main game controller for Diamond Dynasty Legends.
-"""
+"""Run every scene on one fixed broadcast canvas with aspect-safe scaling."""
 
-import pygame
+import pygame as p
 
-from screens.careermode import CareerModeScreen
-
+from data.storage import SAVE, profile, save
 from screens.boxscore import BoxScoreScreen
-
+from screens.careermode import CareerModeScreen
+from screens.clubhouse import Clubhouse
 from screens.difficulty import DifficultyScreen
-
-from screens.quickplay import QuickPlayScreen
-
-from screens.teamselect import TeamSelectScreen
-
-from screens.cinematic import CinematicScreen
+from screens.league import LeagueScreen
 from screens.mainmenu import MainMenuScreen
-from screens.comingsoon import ComingSoonScreen
-from settings import (
-    FPS,
-    FULLSCREEN,
-    HEIGHT,
-    TITLE,
-    WIDTH,
-)
+from screens.quickplay import QuickPlayScreen
+from screens.teamselect import TeamSelectScreen
+from settings import FPS, HEIGHT, TITLE, WIDTH
+from ui.style import ART
 
 
 class Game:
     def __init__(self):
-        pygame.init()
-
-        self.fullscreen = FULLSCREEN
-
-        self.screen = self.createdisplay()
-
-        pygame.display.set_caption(TITLE)
-
-        self.clock = pygame.time.Clock()
+        p.mixer.pre_init(44100, -16, 2, 512)
+        p.init()
         self.running = True
-
+        self.profile = profile()
+        self.fullscreen = self.profile["fullscreen"]
+        self.createdisplay()
+        self.screen = p.Surface((WIDTH, HEIGHT)).convert()
+        p.display.set_caption(TITLE)
+        p.display.set_icon(p.image.load_sized_svg(ART / "icons/ball-baseball.svg", (48, 48)))
+        self.clock = p.time.Clock()
         self.gamedata = {}
-
         self.screens = {
-            "cinematic": CinematicScreen(self),
-            "mainmenu": MainMenuScreen(self),
-            "careermode": CareerModeScreen(self),
-            "teamselect": TeamSelectScreen(self),
-            "quickplay": QuickPlayScreen(self),
-            "boxscore": BoxScoreScreen(self),
-            "difficulty": DifficultyScreen(self),
-            "comingsoon": ComingSoonScreen(self),
+            name: cls(self)
+            for name, cls in (
+                ("mainmenu", MainMenuScreen),
+                ("teamselect", TeamSelectScreen),
+                ("difficulty", DifficultyScreen),
+                ("quickplay", QuickPlayScreen),
+                ("boxscore", BoxScoreScreen),
+                ("careermode", CareerModeScreen),
+                ("clubhouse", Clubhouse),
+                ("league", LeagueScreen),
+            )
         }
-
-        self.currentscreenname = "cinematic"
-        self.currentscreen = self.screens[
-            self.currentscreenname
-        ]
+        self.changescreen("mainmenu")
 
     def createdisplay(self):
         if self.fullscreen:
-            return pygame.display.set_mode(
-                (
-                    0,
-                    0,
-                ),
-                pygame.FULLSCREEN,
-            )
+            self.window = p.display.set_mode((0, 0), p.FULLSCREEN)
+        else:
+            w, h = p.display.get_desktop_sizes()[0]
+            scale = min(1, w / WIDTH, (h - 75) / HEIGHT)
+            self.window = p.display.set_mode((int(WIDTH * scale), int(HEIGHT * scale)), p.RESIZABLE)
 
-        return pygame.display.set_mode(
-            (
-                WIDTH,
-                HEIGHT,
-            )
-        )
+    def viewport(self):
+        return p.Rect(0, 0, WIDTH, HEIGHT).fit(self.window.get_rect())
 
     def togglefullscreen(self):
         self.fullscreen = not self.fullscreen
-        self.screen = self.createdisplay()
+        self.createdisplay()
+        self.profile["fullscreen"] = self.fullscreen
+        self.save()
 
-    def changescreen(self, screenname):
-        if screenname not in self.screens:
-            print(
-                "Screen coming soon:",
-                screenname,
-            )
-            return
+    def save(self):
+        save(SAVE / "profile.json", self.profile)
 
-        self.currentscreenname = screenname
-        self.currentscreen = self.screens[
-            screenname
-        ]
+    def sound(self, name, loop=False):
+        self.screens["careermode"].audio.play(name, loops=-1 if loop else 0)
+
+    def stopcrowd(self):
+        self.screens["careermode"].audio.stop("crowd")
+
+    def changescreen(self, name):
+        self.currentscreenname = name
+        self.currentscreen = self.screens[name]
+
+    def start(self):
+        self.screens["quickplay"].resetgame()
+        self.changescreen("quickplay")
 
     def handleevents(self):
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
+        for e in p.event.get():
+            if e.type == p.QUIT:
                 self.running = False
+                break
+            if e.type == p.KEYDOWN and e.key == p.K_F11:
+                self.togglefullscreen()
                 continue
-
-            if event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_F11:
-                    self.togglefullscreen()
+            if e.type == p.WINDOWFOCUSLOST and self.currentscreenname == "quickplay":
+                self.currentscreen.gameplay.paused = True
+            if (
+                e.type == p.WINDOWFOCUSLOST
+                and self.currentscreenname == "careermode"
+                and self.currentscreen.stage == "GAME"
+            ):
+                self.currentscreen.session.paused = True
+            if e.type in (p.MOUSEMOTION, p.MOUSEBUTTONDOWN):
+                view = self.viewport()
+                if not view.collidepoint(e.pos):
                     continue
+                e.pos = (
+                    (e.pos[0] - view.x) * WIDTH // view.width,
+                    (e.pos[1] - view.y) * HEIGHT // view.height,
+                )
+            self.currentscreen.handleevent(e)
 
-            self.currentscreen.handleevent(
-                event
-            )
-
-    def update(self, deltatime):
-        self.currentscreen.update(
-            deltatime
-        )
+    def update(self, dt):
+        self.currentscreen.update(min(0.075, dt))
 
     def draw(self):
-        self.currentscreen.draw(
-            self.screen
-        )
-
-        pygame.display.flip()
+        self.currentscreen.draw(self.screen)
+        view = self.viewport()
+        if view.size != self.screen.get_size():
+            self.window.fill((3, 9, 17))
+            if min(view.size) > 0:
+                self.window.blit(p.transform.scale(self.screen, view.size), view)
+        else:
+            self.window.blit(self.screen, view)
+        p.display.flip()
 
     def run(self):
-        while self.running:
-            deltatime = (
-                self.clock.tick(FPS)
-                / 1000.0
-            )
-
-            self.handleevents()
-            self.update(deltatime)
-            self.draw()
-
-        pygame.quit()
+        try:
+            while self.running:
+                dt = self.clock.tick(FPS) / 1000
+                self.handleevents()
+                if not self.running:
+                    break
+                self.update(dt)
+                self.draw()
+        finally:
+            p.quit()

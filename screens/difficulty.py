@@ -1,88 +1,58 @@
-'''Difficulty selection screen.'''
+import pygame as p
 
-import pygame
+from ui import style as u
+
+LEVELS = ["ROOKIE", "VETERAN", "ALL-STAR", "LEGEND"]
+LENGTHS = [1, 3, 5, 7, 9]
 
 
 class DifficultyScreen:
     def __init__(self, game):
         self.game = game
-        self.options = ["ROOKIE", "VETERAN", "ALL-STAR", "LEGEND"]
-        self.selected = 1
 
-        self.titlefont = pygame.font.SysFont("arialblack", 54, bold=True)
-        self.buttonfont = pygame.font.SysFont("arial", 28, bold=True)
-        self.smallfont = pygame.font.SysFont("arial", 17, bold=True)
-
-    def handleevent(self, event):
-        if event.type != pygame.KEYDOWN:
+    def handleevent(self, e):
+        if e.type != p.KEYDOWN:
             return
-
-        if event.key == pygame.K_ESCAPE:
+        k = e.key
+        d = self.game.gamedata
+        d["difficulty"] = u.nav(k, d["difficulty"], 4)
+        if k in u.LEFT + u.RIGHT:
+            d["innings"] = LENGTHS[(LENGTHS.index(d["innings"]) + (1 if k in u.RIGHT else -1)) % 5]
+        elif k in u.OK:
+            self.game.start()
+        elif k in u.BACK:
             self.game.changescreen("teamselect")
 
-        elif event.key in (pygame.K_UP, pygame.K_w):
-            self.selected = (self.selected - 1) % len(self.options)
-
-        elif event.key in (pygame.K_DOWN, pygame.K_s):
-            self.selected = (self.selected + 1) % len(self.options)
-
-        elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
-            self.game.gamedata["difficulty"] = self.options[self.selected]
-            self.game.screens["quickplay"].resetgame()
-            self.game.changescreen("quickplay")
-
-    def update(self, deltatime):
+    def update(self, dt):
         pass
 
-    def draw(self, screen):
-        width, height = screen.get_size()
-        screen.fill((3, 14, 35))
-
-        title = self.titlefont.render(
-            "SELECT DIFFICULTY",
-            True,
-            (245, 247, 250),
+    def draw(self, s):
+        d = self.game.gamedata
+        u.head(
+            s, "GAME SETUP", d["userteam"]["abbr"] + "    @    " + d["cputeam"]["abbr"], "diamond"
         )
-        screen.blit(title, title.get_rect(center=(width // 2, 90)))
-
-        descriptions = {
-            "ROOKIE": "Slower pitches and easier contact",
-            "VETERAN": "Balanced and realistic",
-            "ALL-STAR": "Faster pitches and stronger CPU",
-            "LEGEND": "Very fast pitches and elite CPU",
-        }
-
-        starty = int(height * 0.27)
-
-        for index, option in enumerate(self.options):
-            selected = index == self.selected
-            rect = pygame.Rect(
-                width // 2 - 260,
-                starty + index * 92,
-                520,
-                70,
+        for i, (level, label) in enumerate(
+            zip(LEVELS, ["Long timing window", "Balanced", "Faster pitches", "Tight timing window"])
+        ):
+            u.button(
+                s, (154, 156 + 81 * i, 596, 67), level, d["difficulty"] == i, end=label, size=30
             )
-
-            pygame.draw.rect(
-                screen,
-                (30, 108, 195) if selected else (9, 30, 58),
-                rect,
-                border_radius=12,
-            )
-            pygame.draw.rect(
-                screen,
-                (245, 190, 45) if selected else (75, 95, 120),
-                rect,
-                width=4 if selected else 2,
-                border_radius=12,
-            )
-
-            name = self.buttonfont.render(option, True, (245, 247, 250))
-            desc = self.smallfont.render(
-                descriptions[option],
-                True,
-                (175, 188, 205),
-            )
-
-            screen.blit(name, (rect.x + 22, rect.y + 9))
-            screen.blit(desc, (rect.x + 22, rect.y + 42))
+        u.panel(s, (774, 156, 375, 310), u.NAVY)
+        u.mid(s, "INNINGS", 961, 214, 27, u.AQUA)
+        u.mid(s, f"<    {d['innings']}    >", 961, 305, 89, u.WHITE, "display")
+        u.mid(s, "Extra innings start with a runner on 2B.", 961, 413, 16, u.MUTED, "body")
+        u.mid(
+            s,
+            "P1 bats first. P2 throws with the arrow keys and Enter."
+            if d["mode"] == "VERSUS"
+            else "You bat first. Switch to pitching after three outs.",
+            640,
+            538,
+            22,
+            u.WHITE,
+            "body",
+        )
+        u.mid(s, "PLAY BALL", 640, 603, 49, u.FIRE, "display")
+        u.foot(
+            s, [("W / S", "Difficulty"), ("A / D", "Innings"), ("ENTER", "Start"), ("ESC", "Back")]
+        )
