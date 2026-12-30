@@ -1,0 +1,29 @@
+Diamond Dynasty Legends - Career Mode Update
+
+Added:
+- Three Career save slots
+- New Career, Load Career, Delete Career, and Back
+- Legacy career.json import into Slot 1
+- Editable first and last name
+- Jersey number, role, and archetype selection
+- Position Player, Starting Pitcher, and Two-Way Player roles
+- Starting pitcher schedule (Games 1 and 4; possible Game 6 start)
+- Rotation rest days instead of pitching every game
+- Two-way players field/hit on non-start days
+- True Player-Lock moments
+- Centered batting, pitching, fielding, and running views
+- Visible CPU outfielders and infielders
+- CPU fielders move to back up plays
+- Sprint, catch, and dive fielding controls
+- Improved original layered 2D player graphics
+- Save/load compatibility and expanded stats
+
+Controls:
+- Menus: Arrow keys or WASD, Enter/Space to select, Escape to go back
+- Batting: WASD/Arrows move PCI, Space swings
+- Fielding: WASD/Arrows move, Shift sprints, Space catches/dives
+- Pitching: WASD/Arrows aim, Space throws
+- Baserunning: 1 steal, 2 advance, 3 hold
+
+Run:
+py -3.13 main.py

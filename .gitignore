@@ -221,3 +221,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Diamond Dynasty Legends — local progress, IDE files and old installer backups
+saves/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+screens/*_before_*.py
+screens/*.py.before_*

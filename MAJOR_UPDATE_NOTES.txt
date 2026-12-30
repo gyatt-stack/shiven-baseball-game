@@ -1,0 +1,33 @@
+Diamond Dynasty Legends - Major Career Update
+
+Run:
+  py -3.13 main.py
+
+Career batting:
+  WASD / Arrow Keys = move PCI
+  Space = swing
+
+Career fielding:
+  WASD / Arrow Keys = move your created player
+  Shift = sprint
+  Space = catch / dive
+
+Career pitching:
+  WASD / Arrow Keys = aim
+  Space = pitch
+
+Career menus:
+  Arrow Keys / WASD = move
+  Enter / Space = select
+  Escape = back
+
+Features:
+- Career save slots
+- Created-player-only Player Lock
+- Starting pitcher rotation
+- Behind-batter presentation
+- Ball-in-play broadcast camera
+- CPU infielders/outfielders chase the ball
+- Full defensive field visible during fielding
+- Practice, Phone, Schedule, Stats and coach conversation
+- Original generated sound effects
