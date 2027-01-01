@@ -5,6 +5,7 @@ import random
 import pygame as p
 
 from engine.fielding import FlyBall
+from engine.flight import BattedBall, contact, extra_bases
 from engine.rules import HITS, PITCHES, Match, clamp, computer, make_pitch, swing
 from ui import ballpark as park
 from ui import style as ui
@@ -15,7 +16,7 @@ PITCH_BOXES = [p.Rect(986, 161 + i * 38, 256, 33) for i in range(4)]
 class Gameplay:
     def __init__(self, game, setup=None):
         self.game = game
-        self.recorded = self.managed = False
+        self.recorded = self.managed = self.simmed = False
         self.reward = 0
         d = setup if setup is not None else game.gamedata
         self.mode = d["mode"]
@@ -51,6 +52,8 @@ class Gameplay:
         self.target = p.Vector2()
         self.feedback = ""
         self.fly = None
+        self.flight = None
+        self.replay = None
         self.exit_velocity = 0
         self.message = ""
         self.pitch = None
@@ -111,11 +114,13 @@ class Gameplay:
         if self.two or self.paused:
             return
         click = e.type == p.MOUSEBUTTONDOWN and e.button == 1
-        if (self.pitching or self.mode == "PRACTICE") and p.Rect(977, 152, 276, 165).collidepoint(
-            e.pos
+        if (
+            self.state == "READY"
+            and (self.pitching or self.mode == "PRACTICE")
+            and p.Rect(977, 152, 276, 165).collidepoint(e.pos)
         ):
             for i, box in enumerate(PITCH_BOXES):
-                if click and self.state == "READY" and box.collidepoint(e.pos):
+                if click and box.collidepoint(e.pos):
                     self.kind = i
             return
         if self.state == "READY" or (self.attack and self.state in ("WINDUP", "PITCH")):
@@ -173,7 +178,7 @@ class Gameplay:
             if self.motion:
                 err = self.clock / pitch.seconds - 1
                 self.timing = err
-                dist = self.aim.distance_to((pitch.x, pitch.y))
+                dist = ((self.aim.x - pitch.x) ** 2 + ((self.aim.y - pitch.y) / 0.68) ** 2) ** 0.5
                 rng = (
                     random.Random(f"{self.seed}:{self.count}:contact")
                     if self.mode == "CHALLENGE"
@@ -187,7 +192,7 @@ class Gameplay:
                     m.teams[1 - m.side]["defense"],
                     self.skill,
                     self.power,
-                    self.mode in ("DERBY", "CHALLENGE"),
+                    live=True,
                 )
                 self.feedback = (
                     ("EARLY" if err < -0.105 else "LATE" if err > 0.105 else "ON TIME")
@@ -213,37 +218,70 @@ class Gameplay:
                 self.skill,
                 m.fatigue,
                 repeat,
+                live=True,
             )
             self.feedback = (
                 "PREDICTABLE" if repeat >= 2 else ("IN THE ZONE" if pitch.inside else "OUTSIDE")
             )
             self.last_zone = (self.last_zone + [self.held])[-3:]
         self.count += 1
-        # Hold the pitch open until the user's glove or the turf settles it.
-        if (
-            self.mode in ("QUICK", "SEASON", "MANAGER", "CUP")
-            and not self.attack
-            and self.game.profile["fielding"]
-            and (result == "FLY OUT" or (result == "SINGLE" and m.rng.random() < 0.30))
-        ):
-            fielder = m.rng.choice(
-                [h for h in m.lineups[0] if h["position"] in ("LF", "CF", "RF", "2B", "SS")]
-                or m.lineups[0]
-            )
-            position = (
-                fielder["position"]
-                if fielder["position"] in park.SPOTS and fielder["position"] not in ("C", "P")
-                else "CF"
+        depth = None
+        if result in ("CONTACT", "FLY OUT"):
+            # The pitch resolves contact quality only. Work out the play from
+            # the trajectory and fielding range before committing a box score.
+            if result == "FLY OUT":
+                self.flight = BattedBall(60 + q * 24, 36, m.rng.uniform(-30, 30))
+            else:
+                self.flight = contact(
+                    rng if self.attack else m.rng,
+                    q,
+                    self.hitter["power"],
+                    self.timing,
+                    self.aim.y - pitch.y if self.attack else 0,
+                    self.hitter.get("bats") == "L",
+                    self.power,
+                    self.mode in ("DERBY", "CHALLENGE"),
+                )
+            flight = self.flight
+            field = 1 - m.side
+            position = flight.fielder()
+            fielder = next(
+                (h for h in m.lineups[field] if h["position"] == position), m.lineups[field][0]
             )
             self.fly_arm = fielder["arm"]
-            self.fly = FlyBall(position, fielder["speed"], fielder["fielding"], m.rng, self.skill)
-            self.state = "DEFENSE"
-            self.clock = 0
+            result = flight.result(
+                fielder["fielding"], fielder["speed"], self.fly_arm, self.hitter["speed"]
+            )
+            self.exit_velocity = round(flight.speed)
+            ft = round(flight.distance(flight.field_time))
+            depth = clamp((ft - 115) / 215, 0, 1)
+            self.feedback += (
+                f"   /   {self.exit_velocity} MPH   /   {flight.launch:.0f}°   /   {ft} FT"
+            )
+            self.contacts += 1
             self.game.sound("bat_crack")
-            return
-        depth = q if result == "FLY OUT" else None
+            if (
+                self.mode in ("QUICK", "SEASON", "CUP")
+                and not self.attack
+                and self.game.profile["fielding"]
+                and not flight.homer
+                and ft < flight.fence - 0.1
+            ):
+                self.fly = FlyBall(
+                    position,
+                    fielder["speed"],
+                    fielder["fielding"],
+                    m.rng,
+                    self.skill,
+                    flight,
+                    self.fly_arm,
+                    self.hitter["speed"],
+                )
+                self.state = "DEFENSE"
+                self.clock = 0
+                return
         if not self.solo:
-            m.record(result, depth=depth)
+            m.record(result, depth=depth, arm=self.fly_arm if self.flight else None)
             self.message = m.last
             if m.last_scored:
                 self.message += f"    +{m.last_scored}"
@@ -262,28 +300,15 @@ class Gameplay:
                 }.get(m.last if not self.solo else result, "glove_pop")
             )
             return
-        self.contacts += 1
-        self.exit_velocity = round(52 + q * 63)
-        self.game.sound("bat_crack")
-        ft = (
-            round(310 + q * 133 + (self.hitter["power"] - 80) * 0.8)
-            if result == "HOME RUN"
-            else round(82 + q * 297)
-        )
         if result == "HOME RUN":
             self.hr += 1
             self.longest = max(self.longest, ft)
             self.points += ft
-        if result == "GROUND OUT":
-            ft = round(48 + q * 82)
-        self.feedback += f"   /   {self.exit_velocity} MPH   /   {ft} FT"
         play = result if self.solo else m.last
-        end = park.landing(play, m.rng.uniform(-0.82, 0.82))
-        if depth is not None:
-            end.y = 360 - 215 * depth
+        end = park.project(flight, flight.field_time)[0]
         self.replay = (end, play, None if self.solo else m.moves)
         self.state = "FIELD"
-        self.duration = 2.1 if result == "HOME RUN" else 1.48
+        self.duration = clamp(flight.field_time * 0.68, 1.25, 3.8)
         if result in HITS:
             self.game.sound("cheer")
 
@@ -312,16 +337,31 @@ class Gameplay:
         if self.state == "DEFENSE":
             caught = self.fly.update(dt, p.key.get_pressed())
             if caught is not None:
-                self.m.record(
-                    "FLY OUT" if caught else "SINGLE", depth=self.fly.depth, arm=self.fly_arm
-                )
-                self.message = self.m.last if caught else "BASE HIT"
-                self.feedback = (
+                if caught:
+                    result = (
+                        "GROUND OUT"
+                        if self.flight.roller
+                        else "LINE OUT"
+                        if self.flight.launch < 18
+                        else "FLY OUT"
+                    )
+                else:
+                    result = extra_bases(
+                        self.flight.distance(self.flight.field_time), 0, self.hitter["speed"]
+                    )
+                self.m.record(result, depth=self.fly.depth, arm=self.fly_arm, allow_double=False)
+                self.message = self.fly.outcome or self.m.last
+                detail = (
                     "DIVING CATCH"
                     if caught and self.fly.dive
                     else "CATCH"
                     if caught
                     else "OUT OF REACH"
+                )
+                if self.flight.roller:
+                    detail = "GROUND BALL"
+                self.feedback = (
+                    f"{detail}   /   {self.exit_velocity} MPH   /   {self.flight.launch:.0f}°"
                 )
                 if self.m.last_scored:
                     self.message += f"    +{self.m.last_scored}"
@@ -358,12 +398,20 @@ class Gameplay:
     def draw(self, s):
         m = self.m
         if self.state == "DEFENSE":
-            self.fly.draw(s, m.bases, m.teams[0])
+            self.fly.draw(s, m.bases, m.teams[0], m.teams[1])
         elif self.state in ("FIELD", "REPLAY"):
             end, result, moves = self.replay
             t = self.clock / self.duration / (1.8 if self.state == "REPLAY" else 1)
             park.overhead(
-                s, park.BASES[0], end, t, result, moves=moves, club=m.teams[1 - self.viewside]
+                s,
+                park.BASES[0],
+                end,
+                t,
+                result,
+                moves=moves,
+                club=m.teams[1 - self.viewside],
+                batting_club=m.teams[self.viewside],
+                flight=self.flight,
             )
             if self.state == "REPLAY":
                 ui.right(s, "REPLAY   /   0.55x", 1230, 48, 32, ui.GOLD, "display")
@@ -387,10 +435,19 @@ class Gameplay:
                 club=m.teams[1 - self.viewside],
                 batting_club=m.teams[self.viewside],
                 number=self.number,
+                contact=self.hitter["contact"],
+                difficulty=self.skill,
+                power=self.power,
                 left=self.hitter.get("bats") == "L",
             )
             if self.two and show_target:
-                park.bat_cursor(s, self.aim)
+                park.bat_cursor(s, self.aim, self.hitter["contact"], self.skill, self.power)
+            card = 27 if self.hitter.get("bats") == "L" else 930
+            if self.attack and self.state == "READY" and not self.two:
+                ui.panel(s, (card, 446, 323, 70), ui.INK)
+                ui.text(s, "PCI", card + 18, 467, 18, ui.AQUA)
+                ui.text(s, "PLATE COVERAGE", card + 65, 467, 17, ui.WHITE)
+                ui.text(s, "Center the gold dots on the pitch", card + 18, 494, 18, ui.GOLD)
             if self.state == "RESULT":
                 park.callout(s, self.message, self.feedback)
                 if self.timing is not None:
@@ -432,7 +489,7 @@ class Gameplay:
                     )
                 elif self.attack:
                     help_line = (
-                        "WASD   Aim      SPACE   "
+                        "WASD   Move PCI      SPACE   "
                         + ("Start pitch" if self.state == "READY" else "Swing")
                         + "      X   Power swing"
                     )
@@ -447,7 +504,6 @@ class Gameplay:
                     if self.mode == "PRACTICE"
                     else "ESC   Pause",
                 )
-            card = 27 if self.hitter.get("bats") == "L" else 930
             ui.panel(s, (card, 526, 323, 119), ui.INK)
             ui.text(s, "AT BAT", card + 18, 548, 18, ui.AQUA)
             if not self.solo:
@@ -463,7 +519,7 @@ class Gameplay:
                 19,
                 ui.MUTED,
             )
-            if self.state not in ("RESULT",) and (self.pitching or self.mode == "PRACTICE"):
+            if self.state == "READY" and (self.pitching or self.mode == "PRACTICE"):
                 ui.panel(s, (977, 152, 276, 165), ui.INK)
                 for i, name in enumerate(PITCHES):
                     ui.button(

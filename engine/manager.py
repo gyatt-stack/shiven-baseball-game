@@ -61,7 +61,7 @@ class Manager(Gameplay):
         m = self.m
         hitter = m.hitter.copy()
         if m.side == 0 and self.plan == 2:
-            hitter.update(contact=hitter["contact"] - 13, power=hitter["power"] + 22)
+            hitter.update(contact=hitter["contact"] - 18, power=hitter["power"] + 22)
         patient = m.side == 0 and self.plan == 1
         if patient:
             hitter["power"] -= 13
@@ -75,7 +75,7 @@ class Manager(Gameplay):
                     if m.rng.random() < 0.48:
                         aim = (m.rng.uniform(-39, 39), m.rng.uniform(-50, 50))
                 else:
-                    aim = (m.rng.choice((-70, 70)), m.rng.choice((-85, 85)))
+                    aim = (m.rng.choice((-73, 73)), m.rng.choice((-93, 93)))
             pitch = make_pitch(m.rng, m.pitcher, aim=aim, tired=m.fatigue)
             if patient and (
                 m.balls + m.strikes == 0 or (not pitch.inside and m.rng.random() < 0.74)

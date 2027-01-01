@@ -83,6 +83,7 @@ class QuickPlayScreen:
                     self.game.stopcrowd()
                     self.resetgame()
                 elif choice.startswith("SIM"):
+                    a.simmed = True
                     a.m.sim(half=choice == "SIM HALF INNING")
                     a.done = a.m.done
                     if not a.done:
@@ -101,6 +102,8 @@ class QuickPlayScreen:
                 a.act()
             elif not a.m.done:
                 a.plan = ui.nav(k, a.plan, len(a.options()))
+        elif k == p.K_1 and a.state == "DEFENSE":
+            a.fly.throw_first()
         elif k == p.K_b and a.can_steal:
             a.steal()
         elif k == p.K_r and a.state == "RESULT" and a.replay and a.exit_velocity:
@@ -126,13 +129,10 @@ class QuickPlayScreen:
         a.update(dt)
         if self.game.gamedata.get("return_to") == "league" and not a.done and not a.recorded:
             league = self.game.screens["league"]
-            if not league.state.get("in_progress") and (
-                a.pitch or a.m.history or sum(a.m.total_pitches)
-            ):
-                league.state["in_progress"] = True
-                league.persist()
             if a.m.done:
                 self.finish_league()
+            elif a.pitch or a.m.history or sum(a.m.total_pitches):
+                league.checkpoint(a.m)
         if a.done:
             self.game.stopcrowd()
             profile = self.game.profile
@@ -142,7 +142,7 @@ class QuickPlayScreen:
                 profile["credits"] += 1
             else:
                 won = a.m.runs[0] > a.m.runs[1]
-                played = a.count > 0 or a.managed
+                played = not a.simmed and (a.count > 0 or a.managed)
                 if not a.two and played:
                     profile["record"][int(not won)] += 1
                 a.reward = 1 + int(won) if played else 0

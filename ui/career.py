@@ -1,8 +1,10 @@
 """Presentation for the player career. Live action uses ui.ballpark."""
 
+import pygame as p
+
 from career import progression as prog
 from ui import style as u
-from ui.ballpark import player
+from ui.ballpark import pitcher, uniform_batter
 
 
 def draw_career(c, s, roles, archetypes, practice):
@@ -88,7 +90,13 @@ def draw_career(c, s, roles, archetypes, practice):
             )
         u.panel(s, (670, 135, 555, 495), u.NAVY)
         u.text(s, arch, 703, 177, 35, u.WHITE, "display")
-        sprite = player("pitch" if c.role_index == 1 else "swing", 0, 349)
+        tint = (167, 113, 247)
+        sprite = (
+            pitcher(0, tint)
+            if c.role_index == 1
+            else uniform_batter(0, False, d["number"], u.INK, tint)
+        )
+        sprite = p.transform.smoothscale_by(sprite, 349 / sprite.get_height())
         s.blit(sprite, sprite.get_rect(midbottom=(1120, 586)))
         for i, (key, n) in enumerate(archetypes[arch].items()):
             y = 247 + i * 49

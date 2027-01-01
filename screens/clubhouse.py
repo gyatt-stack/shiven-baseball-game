@@ -15,7 +15,7 @@ OPTIONS = [
     ("innings", "GAME LENGTH", LENGTHS),
     ("guide", "PITCH LOCATION GUIDE", [True, False]),
     ("sound", "SOUND EFFECTS", [True, False]),
-    ("fielding", "PLAY FLY BALLS", [True, False]),
+    ("fielding", "MANUAL FIELDING", [True, False]),
     ("fullscreen", "FULLSCREEN", [True, False]),
 ]
 

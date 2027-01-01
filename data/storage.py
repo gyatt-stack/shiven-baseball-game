@@ -3,6 +3,7 @@
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 
 SAVE = Path(os.environ.get("DDL_SAVE_DIR", Path(__file__).resolve().parents[1] / "saves"))
@@ -34,7 +35,14 @@ def atomic(path, payload):
             name.unlink(missing_ok=True)
             raise
     try:
-        os.replace(name, path)
+        for attempt in range(5):
+            try:
+                os.replace(name, path)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.05 * 2**attempt)
     finally:
         name.unlink(missing_ok=True)
 
@@ -57,6 +65,16 @@ def save(path, data, validate=None):
             ) as bad:
                 bad.write(previous)
     atomic(path, payload)
+
+
+def try_save(path, data, validate, notify):
+    """Leave progress in memory so a failed write can be retried."""
+    try:
+        save(path, data, validate)
+    except OSError:
+        notify(f"Could not save {path.stem}. Check permissions and disk space.")
+        return False
+    return True
 
 
 DEFAULTS = dict(

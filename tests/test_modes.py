@@ -104,7 +104,9 @@ class Screens(unittest.TestCase):
         self.press(p.K_m, ENTER)
         self.screen("boxscore")
         self.assertTrue(a.m.done)
-        self.assertEqual(sum(g.profile["record"]), 1)
+        # Both Sim Half and Sim to Final disqualify profile stats.
+        self.assertEqual(sum(g.profile["record"]), 0)
+        self.assertEqual(a.reward, 0)
         self.press(p.K_TAB)
         self.screen("boxscore")
         self.press(p.K_r)

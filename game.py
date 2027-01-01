@@ -1,8 +1,10 @@
 """Run every scene on one fixed broadcast canvas with aspect-safe scaling."""
 
+import signal
+
 import pygame as p
 
-from data.storage import SAVE, profile, save, valid_profile
+from data.storage import SAVE, profile, try_save, valid_profile
 from screens.boxscore import BoxScoreScreen
 from screens.careermode import CareerModeScreen
 from screens.clubhouse import Clubhouse
@@ -28,6 +30,9 @@ class Game:
         self.screen = p.Surface((WIDTH, HEIGHT)).convert()
         p.display.set_caption(TITLE)
         p.display.set_icon(p.image.load_sized_svg(ART / "icons/ball-baseball.svg", (48, 48)))
+        from ui.ballpark import warm_up
+
+        warm_up()
         self.clock = p.time.Clock()
         self.gamedata = {}
         self.screens = {
@@ -67,7 +72,7 @@ class Game:
         self.notice_until = p.time.get_ticks() + 5000
 
     def save(self):
-        save(SAVE / "profile.json", self.profile, valid_profile)
+        return try_save(SAVE / "profile.json", self.profile, valid_profile, self.notify)
 
     def sound(self, name, loop=False):
         self.screens["careermode"].audio.play(name, loops=-1 if loop else 0)
@@ -131,13 +136,30 @@ class Game:
         p.display.flip()
 
     def run(self):
+        # The handler only marks a request. Do not enter SDL or save files
+        # while a signal might have interrupted an existing write.
+        stop_requested = False
+
+        def stop(*_):
+            nonlocal stop_requested
+            stop_requested = True
+
+        previous = {}
+        for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+            sig = getattr(signal, name, None)
+            if sig is not None:
+                previous[sig] = signal.signal(sig, stop)
         try:
             while self.running:
                 dt = self.clock.tick(FPS) / 1000
+                if stop_requested:
+                    p.event.post(p.event.Event(p.QUIT))
                 self.handleevents()
                 if not self.running:
                     break
                 self.update(dt)
                 self.draw()
         finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
             p.quit()

@@ -1,5 +1,7 @@
 """Player lock advances the same live box score used by Quick Play."""
 
+import random
+
 import pygame as p
 
 from career.progression import LEVELS
@@ -10,6 +12,29 @@ from engine.gameplay import Gameplay
 from engine.rules import clamp, computer, make_pitch
 from ui import ballpark as park
 from ui import style as u
+
+SCHOOLS = [
+    ("OAK", "Oak Hill", "Owls"),
+    ("PNE", "Pine Valley", "Bears"),
+    ("CST", "Coast Ridge", "Ospreys"),
+    ("WST", "West River", "Wolves"),
+]
+FIRST = "Arin Marco Felix Priyesh Darius Malik Gio Ruben Nico Beau Jae Luca Theo Emilio August Jules Koa Orion".split()
+LAST = "Fujita Ibarra Khatri Adeyemi Vazquez Baek Cardenas Whittaker Marlowe Paredes Morita McKenna Parkhurst Dalal Kessler Nguyen".split()
+
+
+def school_roster(match, side, club, year, skip_first):
+    """Stable names within one school year, including bullpen and box score."""
+    rng = random.Random(f"{club['fullname']}:{year}")
+    names = [f"{first} {last}" for last in LAST for first in FIRST]
+    rng.shuffle(names)
+    for i, row in enumerate(match.lineups[side]):
+        if skip_first and not i:
+            continue
+        name = names.pop()
+        match.lineups[side][i] = dict(row, name=name)
+        match.stats[side][i]["name"] = name
+    match.staff[side] = [dict(row, name=names.pop()) for row in match.staff[side]]
 
 
 class PlayerLock(Gameplay):
@@ -34,7 +59,24 @@ class PlayerLock(Gameplay):
         ]
         d1 = dict(team)
         if d["career_phase"] not in (*LEVELS, "POSTSEASON"):
-            d1.update(abbr="UNI" if d["career_phase"] == "COLLEGE" else "RAV", fullname=d["school"])
+            if d["career_phase"] == "COLLEGE":
+                d1.update(
+                    abbr="UNI",
+                    city="Cascadia University",
+                    name="Herons",
+                    fullname="Cascadia University Herons",
+                    primary=(35, 36, 96),
+                    secondary=(255, 185, 50),
+                )
+            else:
+                d1.update(
+                    abbr="RAV",
+                    city="Redmond Ridge",
+                    name="Ravens",
+                    fullname="Redmond Ridge Ravens",
+                    primary=(35, 26, 68),
+                    secondary=(167, 113, 247),
+                )
         line = list(gethitters(team["abbr"]))
         penalty = max(0, 45 - d["energy"]) // 3
         if self.bats:
@@ -87,16 +129,11 @@ class PlayerLock(Gameplay):
                 ]
                 self.m.staff[side] = [develop(h) for h in self.m.staff[side]]
             if gap >= 15:
-                rivals = [
-                    ("OAK", "Oak Hill"),
-                    ("PNE", "Pine Valley"),
-                    ("CST", "Coast Academy"),
-                    ("WST", "West River"),
-                ]
-                abbr, school = rivals[(d["season_game"] - 1) % 4]
-                other.update(
-                    abbr=abbr, fullname=school + (" University" if phase == "COLLEGE" else " High")
-                )
+                abbr, school, mascot = SCHOOLS[(d["season_game"] - 1) % len(SCHOOLS)]
+                school += " University" if phase == "COLLEGE" else " High"
+                other.update(abbr=abbr, city=school, name=mascot, fullname=f"{school} {mascot}")
+                school_roster(self.m, 0, d1, d["year"], self.bats)
+                school_roster(self.m, 1, other, d["year"], False)
         self.m.teams = (d1, other)
         if starts:
             self.m.staff[0][0] = dict(
@@ -227,6 +264,7 @@ class PlayerLock(Gameplay):
             if k in u.OK:
                 self.paused = False
                 if self.choice == 1:
+                    self.simmed = True
                     self.m.sim()
                     self.done = True
                 if self.choice == 2:
@@ -248,13 +286,22 @@ class PlayerLock(Gameplay):
         m = self.m
         if self.state in ("DEFENSE", "FIELD_RESULT", "STEAL"):
             if self.state == "STEAL":
-                park.overhead(s, park.BASES[0], park.BASES[0], 0, "", m.bases)
+                park.overhead(
+                    s,
+                    park.BASES[0],
+                    park.BASES[0],
+                    0,
+                    "",
+                    m.bases,
+                    club=m.teams[1],
+                    batting_club=m.teams[0],
+                )
                 park.callout(
                     s, "STEAL SECOND?", f"Speed  {self.ratings['SPD']}     /     {m.outs} outs"
                 )
                 park.instructions(s, "S   Steal second    /    ENTER   Hold", "ESC   Pause")
             else:
-                self.fly.draw(s, m.bases, self.m.teams[0])
+                self.fly.draw(s, m.bases, self.m.teams[0], self.m.teams[1])
                 if self.state == "FIELD_RESULT":
                     park.callout(s, self.message, self.feedback)
                     park.instructions(s, "ENTER   Continue", f"{self.field_pos}   /   {self.name}")

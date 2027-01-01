@@ -1,13 +1,47 @@
 """League saves are independent for Seasons, Manager and Championship."""
 
+import random
+
 import pygame as p
 
 from data import schedules as sched
 from data.players import gethitters, getroster, getrotation
-from data.storage import SAVE, read, save
+from data.storage import SAVE, read, try_save
 from data.teams import getteam
 from engine.rules import Match
 from ui import style as u
+
+# Minimal state needed to finish a suspended game. No deserialized
+# objects or executable RNG state are loaded from a save.
+LIMITS = {"length": 9, "inning": 1000, "side": 1, "outs": 2, "balls": 3, "strikes": 2}
+PAIRS = {"order": 8, "runs": 10000, "pitch_counts": 10000, "pitcher_index": 100}
+
+
+def snapshot(match):
+    return {k: getattr(match, k) for k in LIMITS} | {
+        k: getattr(match, k).copy() for k in (*PAIRS, "bases")
+    }
+
+
+def valid_snapshot(d):
+    if not isinstance(d, dict) or set(d) != set(LIMITS) | set(PAIRS) | {"bases"}:
+        return False
+    for k, limit in LIMITS.items():
+        if type(d[k]) is not int or not int(k in ("length", "inning")) <= d[k] <= limit:
+            return False
+    for k, limit in PAIRS.items():
+        if (
+            type(d[k]) is not list
+            or len(d[k]) != 2
+            or any(type(i) is not int or not 0 <= i <= limit for i in d[k])
+        ):
+            return False
+    b = d["bases"]
+    return (
+        isinstance(b, list)
+        and len(b) == 3
+        and all(i is None or type(i) is int and 0 <= i <= 8 for i in b)
+    )
 
 
 def valid_run(d):
@@ -37,6 +71,8 @@ def valid_run(d):
             or any(type(i) is not int or not 0 <= i < limit for i in ids)
         ):
             return False
+    if "checkpoint" in d and not valid_snapshot(d["checkpoint"]):
+        return False
     if d["day"] == 162:
         if len(d["pools"]) != 2:
             return False
@@ -59,8 +95,26 @@ class LeagueScreen:
         self.path = SAVE / (mode.lower() + ".json")
         self.state = read(self.path, {}, valid_run, self.game.notify)
         if self.state.pop("in_progress", False) and not self.state["finished"]:
-            self.complete([0, 1])
-            self.game.notify("Interrupted game recorded as a forfeit")
+            setup = self.setup()
+            point = self.state.get("checkpoint")
+            m = Match(
+                setup["userteam"],
+                setup["cputeam"],
+                setup["innings"],
+                rng=random.Random(f"{self.state['club']}:{len(self.state['history'])}:{point}"),
+                lineups=setup["lineups"],
+                starters=setup["starters"],
+            )
+            if point:
+                for key in (*LIMITS, *PAIRS, "bases"):
+                    setattr(m, key, point[key])
+                m.pitcher_index = [
+                    min(i, len(staff) - 1) for i, staff in zip(m.pitcher_index, m.staff)
+                ]
+                m.lines = [[0], [0]]
+            m.sim()
+            self.complete(m.runs)
+            self.game.notify(f"Interrupted game finished by simulation   {m.runs[0]} – {m.runs[1]}")
         if not self.state and self.path.exists():
             self.game.notify("Unreadable league save. Original retained.")
         self.page = 0
@@ -80,7 +134,7 @@ class LeagueScreen:
         self.game.changescreen("league")
 
     def persist(self):
-        save(self.path, self.state, valid_run)
+        return try_save(self.path, self.state, valid_run, self.game.notify)
 
     def roster(self):
         team = getroster(self.state["club"])
@@ -108,7 +162,14 @@ class LeagueScreen:
             difficulty=self.game.profile["difficulty"],
         )
 
+    def checkpoint(self, match):
+        point = snapshot(match)
+        if self.state.get("checkpoint") != point:
+            self.state.update(in_progress=True, checkpoint=point)
+            self.persist()
+
     def complete(self, scores):
+        self.state.pop("checkpoint", None)
         self.state.pop("in_progress", None)
         sched.play_day(self.state, scores)
         self.persist()

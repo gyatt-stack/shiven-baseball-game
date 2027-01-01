@@ -57,7 +57,7 @@ def decide(d, choice):
     phase = d["career_phase"]
     if phase == "DECISION" and choice == 1:
         enter(d, "COLLEGE")
-        d["school"] = "Cascadia University"
+        d["school"] = "Cascadia University Herons"
         d["tokens"] += 2 + int(d["college_interest"] >= 60)
         notice(d, "Cascadia offered a scholarship. Spend your training tokens before opening day.")
     elif phase in ("DECISION", "DRAFT"):
@@ -172,6 +172,8 @@ def record(d, session):
     )
     effect = min(6, impact) + int(won)
     xp = 15 if rest else 45 + 15 * effect
+    if getattr(session, "simmed", False):
+        xp = 0
     tokens = (d["xp"] + xp) // 100 - d["xp"] // 100
     d["record_wins" if won else "record_losses"] += 1
     d["xp"] += xp

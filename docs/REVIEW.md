@@ -1,6 +1,6 @@
 # Review guide
 
-Start with [the recovered demo](https://github.com/gyatt-stack/shiven-baseball-game/tree/74b52c50a98919faff9f593da77595cccdedf83a) as the comparison point. The current entry point is [main.py](../main.py). The older demo notes and unused starter modules remain for project history.
+Start with [the recovered demo](https://github.com/gyatt-stack/shiven-baseball-game/tree/74b52c50a98919faff9f593da77595cccdedf83a) as the comparison point. The current entry point is [main.py](../main.py). See the [round two checks](ROUND2.md) for the changes since `7b2ab7b`. Unused starter modules remain available in Git history.
 
 ## Where to look
 

@@ -10,7 +10,7 @@ import pygame
 
 from career import progression as prog
 from career.playerlock import PlayerLock
-from data.storage import SAVE, read, save
+from data.storage import SAVE, read, save, try_save
 from data.teams import getteam
 from ui import style as u
 from ui.career import draw_career
@@ -208,7 +208,10 @@ class CareerModeScreen:
         self.position_index = 0
         self.positions = ["CF", "2B", "SS", "RF", "LF", "1B", "3B"]
         self.upgrade_index = 0
-        self.import_legacy_save()
+        try:
+            self.import_legacy_save()
+        except OSError:
+            self.game.notify("Career saves unavailable. Check folder permissions.")
         self.refresh_slots()
 
     def default_career(self) -> dict[str, Any]:
@@ -349,14 +352,17 @@ class CareerModeScreen:
                 self.bad_slots.add(len(self.slot_data))
             self.slot_data.append(self.merge_defaults(data) if data else None)
 
-    def save(self) -> None:
+    def save(self) -> bool:
         if self.slot_index is None:
-            return
-        SAVE_DIR.mkdir(parents=True, exist_ok=True)
+            return False
         if self.stage not in {"SLOT_SELECT", "CREATE", "GAME"}:
             self.career["last_stage"] = self.stage
-        save(SLOT_PATHS[self.slot_index], self.career, self.merge_defaults)
+        if not try_save(
+            SLOT_PATHS[self.slot_index], self.career, self.merge_defaults, self.game.notify
+        ):
+            return False
         self.refresh_slots()
+        return True
 
     def load_slot(self, index: int) -> None:
         data = self.slot_data[index]
@@ -409,10 +415,13 @@ class CareerModeScreen:
                 self.confirm_delete = False
             elif event.key == pygame.K_y:
                 path = SLOT_PATHS[self.selected]
-                if self.selected == 0:
-                    (SAVE_DIR / ".legacy-imported").touch()
-                path.unlink(missing_ok=True)
-                path.with_suffix(".bak").unlink(missing_ok=True)
+                try:
+                    if self.selected == 0:
+                        (SAVE_DIR / ".legacy-imported").touch()
+                    path.with_suffix(".bak").unlink(missing_ok=True)
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    self.game.notify("Unable to delete slot. Check file permissions.")
                 self.confirm_delete = False
                 self.refresh_slots()
             return
@@ -602,7 +611,8 @@ class CareerModeScreen:
     def handle_hub(self, e):
         self.selected = u.nav(e.key, self.selected, len(self.hub_options))
         if e.key in u.BACK or (e.key in u.OK and self.selected == len(self.hub_options) - 1):
-            self.save()
+            if not self.save():
+                return
             self.stage = "SLOT_SELECT"
             self.selected = 0
             return
@@ -619,8 +629,7 @@ class CareerModeScreen:
             else:
                 self.start_game(False)
         elif option == "SAVE":
-            self.save()
-            self.current_message = "Career saved"
+            self.current_message = "Career saved" if self.save() else "Save failed. Try again."
         else:
             self.stage = option
 
@@ -713,7 +722,11 @@ class CareerModeScreen:
             self.stage = "POSTGAME"
             self.selected = 0
             self.save()
-            if not self.last_result["rest_day"] and (self.session.count or self.session.fielded):
+            if (
+                not self.session.simmed
+                and not self.last_result["rest_day"]
+                and (self.session.count or self.session.fielded)
+            ):
                 self.game.profile["credits"] += 1
                 self.game.save()
 

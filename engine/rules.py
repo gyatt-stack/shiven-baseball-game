@@ -85,23 +85,30 @@ def batted_ball(rng, quality, power=80, defense=80):
     return rng.choices(["SINGLE", "DOUBLE", "TRIPLE"], [92 - 29 * q, 7 + 27 * q, 1 + 2 * q])[0]
 
 
-def swing(rng, timing, distance, hitter, defense, difficulty=1, power=False, derby=False):
+def pci_radius(contact, difficulty, power=False):
+    """Semi-major axis of the contact envelope at ideal swing timing."""
+    return max(24, (124, 103, 89, 77)[difficulty] * (0.69 if power else 1) + (contact - 80) * 0.82)
+
+
+def swing(
+    rng, timing, distance, hitter, defense, difficulty=1, power=False, derby=False, *, live=False
+):
     window = (0.28, 0.235, 0.195, 0.16)[difficulty] * (0.66 if power else 1)
-    radius = (124, 103, 89, 77)[difficulty] * (0.69 if power else 1) + (
-        hitter["contact"] - 80
-    ) * 0.82
+    radius = pci_radius(hitter["contact"], difficulty, power)
     error = ((timing / window) ** 2 + (distance / radius) ** 2) ** 0.5
     if error > 1.18:
         return "STRIKE", 0
     q = clamp(1 - 0.68 * error + (0.045 if power else 0), 0, 1)
     if error > 1 or (error > 0.5 and rng.random() < 0.48 * error):
         return "FOUL", q
+    if live:
+        return "CONTACT", q
     if derby:
         return ("HOME RUN" if q > 0.68 else "FLY OUT"), q
     return batted_ball(rng, q, hitter["power"] + 8 * power, defense), q
 
 
-def computer(rng, pitch, hitter, defense, difficulty=1, tired=0, repeat=0):
+def computer(rng, pitch, hitter, defense, difficulty=1, tired=0, repeat=0, *, live=False):
     """The CPU chases some balls and punishes repeated pitches over the middle."""
     central = max(0, 1 - (abs(pitch.x) / 82 + abs(pitch.y) / 103) / 2)
     reach = min(1, pitch.reach)
@@ -128,6 +135,8 @@ def computer(rng, pitch, hitter, defense, difficulty=1, tired=0, repeat=0):
     if not pitch.inside:
         quality = min(quality, 0.34 - 0.24 * reach)
     q = clamp(rng.gauss(quality, 0.2) * (1 - 0.5 * reach), 0.02, 0.99)
+    if live:
+        return "CONTACT", q
     return batted_ball(rng, q, hitter["power"], defense), q
 
 
@@ -284,11 +293,11 @@ class Match:
         if self.inning > self.length:
             self.bases[1] = (self.order[self.side] - 1) % 9
 
-    def grounder(self):
+    def grounder(self, allow_double=True):
         first, second, third = self.bases
         if self.outs == 2:
             return "GROUND OUT"
-        twin = first is not None and self.rng.random() < 0.45
+        twin = allow_double and first is not None and self.rng.random() < 0.45
         if twin:
             self.outs += 1
             self.bases[0] = None
@@ -325,7 +334,7 @@ class Match:
                 self.bases[2] = runner
         return "SAC FLY" if self.last_scored else "FLY OUT"
 
-    def record(self, outcome, *, depth=None, arm=None):
+    def record(self, outcome, *, depth=None, arm=None, allow_double=True):
         if self.done:
             return
         self.last_scored = 0
@@ -367,7 +376,7 @@ class Match:
             self._advance(idx, HITS[outcome])
         elif outcome in OUTS:
             if outcome == "GROUND OUT":
-                outcome = self.grounder()
+                outcome = self.grounder(allow_double)
             elif outcome == "FLY OUT":
                 outcome = self.tag_up(
                     depth, arm if arm is not None else self.teams[field]["defense"]

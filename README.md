@@ -13,7 +13,11 @@ git pull --ff-only
 bash play.sh
 ```
 
-Open the printed Codespaces link and enter the temporary password from the terminal. If needed, open the **Ports** tab, find the printed web port (usually 6080), leave it **Private**, open its forwarded address and choose **vnc.html → Connect**. Click inside the game for keyboard controls. Leave the terminal running. The remote display is silent.
+Open the printed Codespaces link and use the eight-character password from the same terminal. Leave **6080** private. If the terminal is hidden, run `bash play.sh` in a second terminal to see the same password. Each fresh session generates a new password.
+
+If **6080 is busy**, stop the old desktop from its original terminal or save your work and restart the Codespace. The launcher never switches to another web port. It installs Python dependencies in `.venv`. The remote desktop is silent.
+
+Click inside the game to give it keyboard focus. For Quick Play, press **Enter** to select the mode, **Enter** to confirm the matchup, then **Enter** again to start. Press **Space** for the first pitch.
 
 ## Play on Windows
 
@@ -34,18 +38,26 @@ Choose a club with A/D, press Tab to pick the opponent, then press Enter. Pick a
 
 ![A pitch approaching the strike zone against the Seattle skyline](docs/plate.webp)
 
+The plate coverage indicator (PCI) follows the mouse or WASD. The turquoise arcs mark your reach at ideal timing. Aim the gold center at the ball. Moving under the pitch adds loft, swinging early pulls the ball and a power swing tightens the PCI. The white guide can be switched off in Settings.
+
+![The PCI tracking a fastball](docs/pci.webp)
+
 | Situation | Controls |
 | --- | --- |
 | Batting | Press Space to start a pitch. Move the gold cursor with WASD, arrows or the mouse. Swing with Space just before the ball reaches the plate, or take the pitch. |
 | Power swing | Press X during the pitch. More power comes with a smaller timing window. |
 | Baserunning | Press B before the pitch to try stealing second with a runner on first and second open. Other advances are automatic. |
 | Pitching | Select 1 fastball, 2 slider, 3 changeup or 4 curve. Aim and press Space to throw. Repeated locations get easier to hit. |
-| Fly ball | Move the highlighted player to the gold ring. Hold Shift to sprint. Press Space late for extra reach. Settings lets you automate fly balls in team games. |
+| Fly ball | Move the highlighted player to the gold ring. Hold Shift to sprint. Press Space late for extra reach. Turn off Manual Fielding in Settings to automate defense. |
+| Ground ball | Move to the gold ring and press **1** to queue a throw to first. You can also press **Space** after fielding. The red meter shows the runner’s progress. |
 | After contact | Space skips the flight. On the result screen press R for a slow replay when offered, or Space to continue. |
 | Pause | Press Esc or P to resume, simulate, or leave. While pitching, call a reliever before a pitch. M highlights simulation to the final score. |
 | Box score | Press Tab to see the other lineup. Press R for a rematch in standalone games. |
 
 Extra innings start with a runner on second. Starters are relieved after finishing a plate appearance at 97 or more pitches if a reliever is available.
+
+![Fielding a grounder](docs/grounder.webp)
+![Throwing across the diamond](docs/throw.webp)
 
 ## Career • Road to the Majors
 
@@ -81,7 +93,9 @@ Spend training tokens in **Upgrades**. Every 100 XP earns a token. Practice or r
 
 ## Leaving a game
 
-In league play, **Sim & Exit** finishes the game and records its result. If the process dies after play starts, reopening the league records a 0–1 forfeit. In Quick Play, simulating the entire game without playing earns no credits.
+In league play, **Sim & Exit** finishes the game and records its result. Ctrl+C requests a normal exit. After a crash, reopening a league simulates the rest from the last saved count, runners, score and inning. A legacy interrupted game with no checkpoint is simulated from the start. A simulated finish can still change the winner.
+
+Using Sim Half Inning or Sim to Final makes the game ineligible for pack credits and profile wins or losses. League standings still count. Choosing Sim to Final in Career also skips XP and tokens. Automatic teammate play in player lock is unaffected.
 
 ## Saves
 
