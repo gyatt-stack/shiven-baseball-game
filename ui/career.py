@@ -3,6 +3,8 @@
 import pygame as p
 
 from career import progression as prog
+from career.cage import venue_for
+from data.teams import getteam
 from ui import style as u
 from ui.ballpark import pitcher, uniform_batter
 
@@ -14,7 +16,7 @@ def draw_career(c, s, roles, archetypes, practice):
     name = d["first_name"] + " " + d["last_name"]
     stage = c.stage
     title = {
-        "SLOT_SELECT": "ROAD TO THE MAJORS",
+        "SLOT_SELECT": "ROAD TO THE LEGENDS",
         "CREATE": "CREATE YOUR PLAYER",
         "HUB": name.upper(),
         "INTRO": "FIRST TEAM MEETING",
@@ -94,10 +96,11 @@ def draw_career(c, s, roles, archetypes, practice):
         sprite = (
             pitcher(0, tint)
             if c.role_index == 1
-            else uniform_batter(0, False, d["number"], u.INK, tint)
+            else uniform_batter(0, d["bats"] == "L", d["number"], u.INK, tint)
         )
         sprite = p.transform.smoothscale_by(sprite, 349 / sprite.get_height())
         s.blit(sprite, sprite.get_rect(midbottom=(1120, 586)))
+        u.mid(s, "TAB   BATS " + ("LEFT" if d["bats"] == "L" else "RIGHT"), 1120, 602, 17, u.AQUA)
         for i, (key, n) in enumerate(archetypes[arch].items()):
             y = 247 + i * 49
             u.text(s, key, 705, y, 21)
@@ -126,21 +129,55 @@ def draw_career(c, s, roles, archetypes, practice):
                 i == c.selected,
                 size=23,
             )
-        u.panel(s, (425, 139, 793, 184), u.NAVY)
+        area = p.Rect(425, 139, 793, 184)
+        s.blit(u.art(venue_for(phase)), area, (270, 110, 793, 184))
+        s.blit(u.shade(793, 184, 200), area)
+        team = d["team"] if d.get("club") else d["school"]
+        tint = (getteam(d.get("club")) or {}).get(
+            "secondary", prog.college(d)["secondary"] if phase == "COLLEGE" else (167, 113, 247)
+        )
+        pitcher_only = d["role"] == "STARTING PITCHER"
+        if pitcher_only:
+            portrait = p.transform.smoothscale(pitcher(0, tuple(tint)), (308, 308))
+            crop = p.Rect(65, 0, 175, 184)
+        else:
+            portrait = uniform_batter(0, d["bats"] == "L", d["number"], u.NAVY, tuple(tint))
+            crop = p.Rect(164 if d["bats"] == "R" else 173, 52, 175, 184)
+        s.blit(portrait, area, crop)
+        ratings = c.ratings
+        keys_used = (
+            ("VEL", "CTL", "ARM")
+            if pitcher_only
+            else prog.SKILLS[:5]
+            if d["role"] == "POSITION PLAYER"
+            else prog.SKILLS
+        )
+        overall = round(sum(ratings[k] for k in keys_used) / len(keys_used))
+        u.slant(s, (1102, 148, 104, 47), (179, 30, 51))
+        u.mid(s, f"{overall} OVR", 1155, 171, 24, u.WHITE, "display")
         u.text(
             s,
-            f"#{d['number']}    /    {d['position']}    /    {d['archetype']}",
-            451,
-            170,
-            20,
+            f"YEAR {d['year']}    /    {d['position']}    /    {team.upper()}",
+            614,
+            166,
+            19,
             u.AQUA,
+            width=464,
         )
-        u.right(s, f"{d['record_wins']} W    {d['record_losses']} L", 1190, 170, 22, u.GOLD)
-        u.text(s, c.event_name, 451, 219, 40, u.WHITE, "display", width=712)
-        team = d["team"] if d.get("club") else d["school"]
-        u.text(s, team, 452, 264, 20, u.MUTED, "body", width=454)
-        u.right(s, f"{d['xp']} XP    /    {d['tokens']} TOKENS", 1190, 265, 22, u.WHITE)
-        u.meter(s, 451, 295, 731, d["xp"] % 100, color=u.FIRE)
+        u.text(s, c.event_name, 614, 205, 34, u.WHITE, "display", width=558)
+        a = d["stats"]
+        row = (
+            (("IP", a["innings_pitched"]), ("K", a["strikeouts"]), ("H", a["hits_allowed"]))
+            if pitcher_only
+            else (("AVG", f"{a['avg']:.3f}"), ("HR", a["hr"]), ("RBI", a["rbi"]))
+        )
+        for j, (key, value) in enumerate(row):
+            x = 614 + j * 112
+            u.text(s, key, x, 249, 17, u.MUTED)
+            u.text(s, value, x + 38, 249, 24, u.WHITE, width=67)
+        u.right(s, f"{d['record_wins']} W    {d['record_losses']} L", 1190, 249, 22, u.GOLD)
+        u.meter(s, 614, 289, 323, d["xp"] % 100, color=u.FIRE)
+        u.right(s, f"{d['xp']} XP   /   {d['tokens']} TOKENS", 1190, 293, 17, u.WHITE, width=235)
         u.panel(s, (425, 338, 388, 216), u.NAVY)
         for j, (key, tag) in enumerate(
             [
@@ -227,6 +264,9 @@ def draw_career(c, s, roles, archetypes, practice):
             u.MUTED,
             "body",
         )
+        if train and c.practice_selected == 0:
+            u.mid(s, "C   Play five pitches", 960, 504, 24, u.GOLD, "display")
+            u.mid(s, "3 fair balls earn 15 bonus XP", 960, 537, 18, u.WHITE, "body")
         u.mid(s, c.current_message, 960, 593, 19, u.GOLD, "body", 480)
     elif stage in ("OFFER", "PITCH_CHOICE"):
         pitch = stage == "PITCH_CHOICE"
@@ -234,6 +274,8 @@ def draw_career(c, s, roles, archetypes, practice):
         prompt = (
             "Control every pitch until relieved or play selected matchups."
             if pitch
+            else f"DRAFT STOCK   {d['draft_stock']}      /      COLLEGE INTEREST   {d['college_interest']}"
+            if phase == "DECISION"
             else d["notifications"][0]
         )
         u.mid(s, prompt, 640, 228, 25, u.WHITE, "body", 997)
@@ -242,7 +284,9 @@ def draw_career(c, s, roles, archetypes, practice):
         if phase == "DECISION":
             u.mid(
                 s,
-                "College adds five games and training tokens before the draft.",
+                "Both colleges add five games before draft day."
+                if len(c.offers) > 2
+                else f"College adds five games. Summit State requires {prog.RECRUIT_THRESHOLD} interest.",
                 640,
                 545,
                 21,
@@ -280,7 +324,15 @@ def draw_career(c, s, roles, archetypes, practice):
             u.AQUA,
         )
         u.mid(s, d["notifications"][0], 640, 486, 21, u.WHITE, "body", 1020)
-        u.mid(s, "GAME SAVED", 640, 585, 26, u.MUTED, "display")
+        u.mid(
+            s,
+            "GAME SAVED" if c.saved_result else "SAVE FAILED  /  RETRY IN HUB",
+            640,
+            585,
+            26,
+            u.MUTED,
+            "display",
+        )
         keys = [("ENTER", "Career hub")]
     else:
         if stage == "PHONE":

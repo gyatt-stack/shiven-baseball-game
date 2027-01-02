@@ -5,6 +5,7 @@ import signal
 import pygame as p
 
 from data.storage import SAVE, profile, try_save, valid_profile
+from engine.audio import Audio
 from screens.boxscore import BoxScoreScreen
 from screens.careermode import CareerModeScreen
 from screens.clubhouse import Clubhouse
@@ -25,6 +26,7 @@ class Game:
         self.notice = ""
         self.notice_until = 0
         self.profile = profile(self.notify)
+        self.audio = Audio(self.profile)
         self.fullscreen = self.profile["fullscreen"]
         self.createdisplay()
         self.screen = p.Surface((WIDTH, HEIGHT)).convert()
@@ -75,14 +77,16 @@ class Game:
         return try_save(SAVE / "profile.json", self.profile, valid_profile, self.notify)
 
     def sound(self, name, loop=False):
-        self.screens["careermode"].audio.play(name, loops=-1 if loop else 0)
+        self.audio.play(name, loops=-1 if loop else 0)
 
     def stopcrowd(self):
-        self.screens["careermode"].audio.stop("crowd")
+        self.audio.scene(False)
 
     def changescreen(self, name):
         self.currentscreenname = name
         self.currentscreen = self.screens[name]
+        if name != "quickplay":
+            self.audio.scene(False)
 
     def start(self):
         self.screens["quickplay"].resetgame()

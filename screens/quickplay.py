@@ -16,7 +16,7 @@ class QuickPlayScreen:
         self.gameplay = (
             Manager(self.game) if self.game.gamedata["mode"] == "MANAGER" else Gameplay(self.game)
         )
-        self.game.sound("crowd", loop=True)
+        self.game.audio.scene(True)
 
     def finish_league(self):
         a = self.gameplay
@@ -114,13 +114,13 @@ class QuickPlayScreen:
             a.reset()
         elif p.K_1 <= k <= p.K_4 and a.state == "READY" and (a.pitching or a.mode == "PRACTICE"):
             a.kind = k - p.K_1
-        elif k in ui.OK or k == p.K_x:
-            if a.two and a.state == "READY" and k != p.K_RETURN:
+        elif k in ui.OK or k in (p.K_x, p.K_c):
+            if a.two and a.state in ("READY", "WINDUP") and k != p.K_RETURN:
                 return
             if a.two and a.state == "PITCH" and k == p.K_RETURN:
                 return
-            if k != p.K_x or a.state == "PITCH":
-                a.act(power=k == p.K_x)
+            if k in ui.OK or a.state == "PITCH":
+                a.act(power=k == p.K_x, protect=k == p.K_c)
 
     def update(self, dt):
         a = self.gameplay

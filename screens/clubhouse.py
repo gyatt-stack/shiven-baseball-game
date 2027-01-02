@@ -6,6 +6,7 @@ import pygame as p
 
 from data.players import gethitters
 from data.teams import getrankedteams
+from engine.audio import LEVELS as GAINS
 from screens.difficulty import LENGTHS, LEVELS
 from ui import style as u
 
@@ -14,9 +15,14 @@ OPTIONS = [
     ("difficulty", "DIFFICULTY", list(range(4))),
     ("innings", "GAME LENGTH", LENGTHS),
     ("guide", "PITCH LOCATION GUIDE", [True, False]),
-    ("sound", "SOUND EFFECTS", [True, False]),
+    ("sound", "ALL AUDIO", [True, False]),
     ("fielding", "MANUAL FIELDING", [True, False]),
     ("fullscreen", "FULLSCREEN", [True, False]),
+]
+
+
+MIX = [(key, key.upper(), list(range(0, 101, 5))) for key in GAINS] + [
+    ("pci", "PCI COLORS", ["CLASSIC", "ICE", "GOLD"])
 ]
 
 
@@ -44,15 +50,23 @@ class Clubhouse:
         if k == p.K_ESCAPE:
             self.game.changescreen("mainmenu")
         elif self.mode == "SETTINGS":
-            self.selected = u.nav(k, self.selected, len(OPTIONS))
+            if k == p.K_TAB:
+                self.page = 1 - self.page
+                self.selected = 0
+                return
+            rows = MIX if self.page else OPTIONS
+            self.selected = u.nav(k, self.selected, len(rows))
             if k in u.OK + u.RIGHT + u.LEFT:
-                key, _, choices = OPTIONS[self.selected]
+                key, _, choices = rows[self.selected]
                 if key == "fullscreen":
                     self.game.togglefullscreen()
                 else:
-                    d[key] = choices[
-                        (choices.index(d[key]) + (-1 if k in u.LEFT else 1)) % len(choices)
-                    ]
+                    step = -1 if k in u.LEFT else 1
+                    if key in GAINS:
+                        d[key] = max(0, min(100, d[key] + step * 5))
+                    else:
+                        d[key] = choices[(choices.index(d[key]) + step) % len(choices)]
+                    self.game.audio.refresh()
                     self.game.save()
                 self.game.sound("menu_select")
         elif self.mode == "PACKS":
@@ -102,10 +116,14 @@ class Clubhouse:
         d = self.profile
         footer = [("ESC", "Back")]
         if self.mode == "SETTINGS":
-            u.head(s, "SETTINGS", "SAVED ON THIS DEVICE")
-            for i, (key, name, _) in enumerate(OPTIONS):
+            u.head(s, "AUDIO & PCI" if self.page else "SETTINGS", "SAVED ON THIS DEVICE")
+            for i, (key, name, _) in enumerate(MIX if self.page else OPTIONS):
                 value = (
-                    LEVELS[d[key]]
+                    f"{d[key]}%"
+                    if key in GAINS
+                    else d[key]
+                    if key == "pci"
+                    else LEVELS[d[key]]
                     if key == "difficulty"
                     else str(d[key])
                     if key == "innings"
@@ -122,14 +140,20 @@ class Clubhouse:
                 )
             u.mid(
                 s,
-                "The pitch guide marks the ball’s destination. Local VS hides it for both players.",
+                "Master controls the full mix. Set a level to 0 to mute it."
+                if self.page
+                else "The pitch guide marks the ball’s destination. Local VS hides it for both players.",
                 640,
                 613,
                 18,
                 u.MUTED,
                 "body",
             )
-            footer += [("W / S", "Navigate"), ("A / D", "Change")]
+            footer += [
+                ("TAB", "General" if self.page else "Audio & PCI"),
+                ("W / S", "Navigate"),
+                ("A / D", "Change"),
+            ]
         elif self.mode == "PACKS":
             u.head(
                 s,

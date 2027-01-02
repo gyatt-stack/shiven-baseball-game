@@ -9,6 +9,7 @@ from typing import Any
 import pygame
 
 from career import progression as prog
+from career.cage import Cage
 from career.playerlock import PlayerLock
 from data.storage import SAVE, read, save, try_save
 from data.teams import getteam
@@ -18,7 +19,6 @@ from ui.career import draw_career
 SAVE_DIR = SAVE
 LEGACY_SAVE = SAVE_DIR / "career.json"
 SLOT_PATHS = [SAVE_DIR / f"career_slot_{i}.json" for i in range(1, 4)]
-AUDIO_DIR = u.ART / "audio" / "generated"
 REGULAR_GAME_NAMES = [
     "Season Opener",
     "Rivalry Night",
@@ -102,69 +102,10 @@ PRACTICE_OPTIONS = [
 ]
 
 
-class CareerAudio:
-    """Small safe sound manager. Missing files never crash Career Mode."""
-
-    def __init__(self) -> None:
-        self.sounds: dict[str, pygame.mixer.Sound] = {}
-        try:
-            if not pygame.mixer.get_init():
-                pygame.mixer.init()
-            for name in (
-                "menu_move",
-                "menu_select",
-                "bat_crack",
-                "glove_pop",
-                "crowd",
-                "cheer",
-                "whoosh",
-                "strike_call",
-                "ball_call",
-                "out_call",
-                "safe_call",
-                "strike_three_call",
-                "walk_call",
-                "home_run_call",
-            ):
-                path = AUDIO_DIR / f"{name}.wav"
-                if path.exists():
-                    self.sounds[name] = pygame.mixer.Sound(str(path))
-            if "crowd" in self.sounds:
-                self.sounds["crowd"].set_volume(0.18)
-            for name in ("menu_move", "menu_select"):
-                if name in self.sounds:
-                    self.sounds[name].set_volume(0.35)
-        except pygame.error:
-            self.sounds = {}
-
-    def play(self, name: str, volume: float | None = None, loops: int = 0) -> None:
-        if not self.profile["sound"]:
-            return
-        sound = self.sounds.get(name)
-        if sound is None:
-            return
-        if volume is not None:
-            sound.set_volume(max(0.0, min(1.0, volume)))
-        try:
-            sound.play(loops=loops)
-        except pygame.error:
-            pass
-
-    def stop(self, name: str) -> None:
-        sound = self.sounds.get(name)
-        if sound is None:
-            return
-        try:
-            sound.stop()
-        except pygame.error:
-            pass
-
-
 class CareerModeScreen:
     def __init__(self, game: Any):
         self.game = game
-        self.audio = CareerAudio()
-        self.audio.profile = game.profile
+        self.audio = game.audio
 
         self.stage = "SLOT_SELECT"
         self.selected = 0
@@ -226,6 +167,8 @@ class CareerModeScreen:
             "first_name": "Shiven",
             "last_name": "Storm",
             "number": 18,
+            "bats": "R",
+            "campus": "UNI",
             "role": "TWO-WAY PLAYER",
             "position": "CF",
             "secondary": "SP",
@@ -306,6 +249,11 @@ class CareerModeScreen:
         if "pitch_outs" not in data.get("stats", {}):
             ip = float(merged["stats"]["innings_pitched"])
             merged["stats"]["pitch_outs"] = int(ip) * 3 + min(2, round(ip % 1 * 10))
+        if merged["career_phase"] == "COLLEGE":
+            campus = prog.college(merged)
+            merged["school"] = campus["city"] + " " + campus["name"]
+        if merged["bats"] not in ("R", "L"):
+            merged["bats"] = "R"
         if merged["archetype"] not in ARCHETYPES:
             merged["archetype"] = "TWO-WAY SUPERSTAR"
         if "role" not in data and data.get("position") == "SP":
@@ -388,9 +336,17 @@ class CareerModeScreen:
     # Input
     # ------------------------------------------------------------------
     def handleevent(self, event):
+        if self.stage == "CAGE":
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                self.audio.scene(False)
+                self.stage = "PRACTICE"
+                self.current_message = "Drill cancelled. No workout used."
+            else:
+                self.session.handle(event)
+            return
         if self.stage == "GAME":
             if self.session.handle(event) == "ABANDON":
-                self.audio.stop("crowd")
+                self.audio.scene(False)
                 self.stage = "HUB"
                 self.selected = 0
                 self.current_message = "Game discarded. Career stats unchanged."
@@ -472,6 +428,10 @@ class CareerModeScreen:
                     self.name_buffer += event.unicode
             return
 
+        if event.key == pygame.K_TAB:
+            self.career["bats"] = "L" if self.career["bats"] == "R" else "R"
+            self.nav_sound()
+            return
         if event.key in (pygame.K_UP, pygame.K_w):
             self.create_selected = (self.create_selected - 1) % len(self.create_fields)
             self.nav_sound()
@@ -577,7 +537,7 @@ class CareerModeScreen:
     def offers(self):
         phase = self.career["career_phase"]
         if phase == "DECISION":
-            return ["ENTER THE DRAFT", "ACCEPT COLLEGE SCHOLARSHIP"]
+            return prog.signing_options(self.career)
         if phase == "DRAFT":
             return ["ENTER THE DRAFT"]
         return ["RE-SIGN WITH " + self.career["club"]] + [
@@ -637,6 +597,7 @@ class CareerModeScreen:
         self.selected = u.nav(e.key, self.selected, len(self.offers))
         if e.key in u.OK:
             prog.decide(self.career, self.selected)
+            self.audio.play("roar" if self.career["career_phase"] == "A" else "cheer")
             self.selected = 0
             self.stage = "HUB"
             self.current_message = self.career["notifications"][0]
@@ -651,7 +612,8 @@ class CareerModeScreen:
             self.stage = "HUB"
             self.current_message = ""
             return
-        if e.key not in u.OK:
+        play_cage = e.key == pygame.K_c and self.practice_selected == 0
+        if e.key not in u.OK and not play_cage:
             return
         d = self.career
         name, _, cost, xp = PRACTICE_OPTIONS[self.practice_selected]
@@ -666,6 +628,15 @@ class CareerModeScreen:
         if cost < 0 and d["energy"] == 100:
             self.current_message = "Already at full energy."
             return
+        if play_cage:
+            self.session = Cage(self.game, d, self.ratings)
+            self.audio.scene(True, self.session.venue)
+            self.stage = "CAGE"
+            return
+        self.finish_workout(name, cost, xp)
+
+    def finish_workout(self, name, cost, xp):
+        d = self.career
         d["practice_used"] = True
         d["energy"] = min(100, d["energy"] - cost)
         d["tokens"] += (d["xp"] + xp) // 100 - d["xp"] // 100
@@ -709,19 +680,37 @@ class CareerModeScreen:
         self.session = PlayerLock(
             self.game, self.career, self.ratings, self.scheduled(), full_pitch
         )
-        self.audio.play("crowd", loops=-1)
+        self.audio.scene(True, self.session.venue)
         self.stage = "GAME"
 
     def update(self, dt):
+        if self.stage == "CAGE":
+            drill = self.session
+            drill.update(dt)
+            if drill.done:
+                self.audio.scene(False)
+                self.stage = "PRACTICE"
+                _, _, cost, xp = PRACTICE_OPTIONS[0]
+                bonus = 15 if drill.contacts >= drill.goal else 0
+                self.finish_workout(f"{drill.contacts}/{drill.total} FAIR", cost, xp + bonus)
+            return
         if self.stage != "GAME":
             return
         self.session.update(dt)
         if self.session.done:
-            self.audio.stop("crowd")
+            self.audio.scene(False)
+            before = self.career["career_phase"]
+            titles = self.career["titles"]
             self.last_result = prog.record(self.career, self.session)
+            if self.career["titles"] > titles:
+                self.audio.play("roar", 1)
+            elif (
+                before != self.career["career_phase"] and self.career["career_phase"] in prog.LEVELS
+            ):
+                self.audio.play("cheer")
             self.stage = "POSTGAME"
             self.selected = 0
-            self.save()
+            self.saved_result = self.save()
             if (
                 not self.session.simmed
                 and not self.last_result["rest_day"]
@@ -737,7 +726,7 @@ class CareerModeScreen:
             self.current_message = self.career["notifications"][0]
 
     def draw(self, screen):
-        if self.stage == "GAME":
+        if self.stage in ("GAME", "CAGE"):
             self.session.draw(screen)
         else:
             draw_career(self, screen, ROLE_OPTIONS, ARCHETYPES, PRACTICE_OPTIONS)

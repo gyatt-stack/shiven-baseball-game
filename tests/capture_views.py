@@ -67,8 +67,36 @@ def capture(dest):
     c.slot_index = 0
     c.career = c.default_career()
     g.changescreen("careermode")
+    c.stage = "HUB"
+    grab("career-hub")
+    c.stage = "CREATE"
+    grab("creator")
+    c.stage = "PRACTICE"
+    c.practice_selected = 0
+    c.handleevent(p.event.Event(p.KEYDOWN, key=p.K_c))
+    grab("cage")
+    c.handleevent(p.event.Event(p.KEYDOWN, key=p.K_ESCAPE))
     c.start_game()
     grab("school")
+    c.stage = "OFFER"
+    c.career.update(career_phase="DECISION", college_interest=32)
+    c.selected = 1
+    grab("offers")
+    c.career.update(career_phase="COLLEGE", school="Cascadia University Herons")
+    c.start_game()
+    grab("college")
+    c.career.update(career_phase="AA", club="SEA", team="Seattle Sea Dragons")
+    c.start_game()
+    grab("minors")
+    c.session.m.side = 1
+    c.session.reset()
+    c.session.throw()
+    c.session.clock = 0.31
+    grab("delivery")
+    options = g.screens["clubhouse"]
+    options.open("SETTINGS")
+    options.handleevent(p.event.Event(p.KEYDOWN, key=p.K_TAB))
+    grab("audio")
 
 
 if __name__ == "__main__":

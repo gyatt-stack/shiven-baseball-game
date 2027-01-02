@@ -6,6 +6,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from engine.audio import LEVELS
+
 SAVE = Path(os.environ.get("DDL_SAVE_DIR", Path(__file__).resolve().parents[1] / "saves"))
 
 
@@ -78,6 +80,8 @@ def try_save(path, data, validate, notify):
 
 
 DEFAULTS = dict(
+    **LEVELS,
+    pci="CLASSIC",
     sound=True,
     fullscreen=False,
     guide=True,
@@ -95,6 +99,8 @@ DEFAULTS = dict(
 def valid_profile(d):
     return (
         all(type(d.get(k, v)) is type(v) for k, v in DEFAULTS.items())
+        and d.get("pci", "CLASSIC") in ("CLASSIC", "ICE", "GOLD")
+        and all(0 <= d.get(k, v) <= 100 and d.get(k, v) % 5 == 0 for k, v in LEVELS.items())
         and d.get("difficulty", 1) in range(4)
         and d.get("innings", 3) in (1, 3, 5, 7, 9)
         and len(d.get("record", [0, 0])) == 2
@@ -110,6 +116,11 @@ def profile(notify=None):
         k: data[k] if type(data.get(k)) is type(v) else v.copy() if isinstance(v, list) else v
         for k, v in DEFAULTS.items()
     }
+    if result["pci"] not in ("CLASSIC", "ICE", "GOLD"):
+        result["pci"] = "CLASSIC"
+    for key, fallback in LEVELS.items():
+        if not 0 <= result[key] <= 100 or result[key] % 5:
+            result[key] = fallback
     if result["difficulty"] not in range(4):
         result["difficulty"] = 1
     if result["innings"] not in (1, 3, 5, 7, 9):

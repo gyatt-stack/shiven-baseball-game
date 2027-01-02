@@ -1,12 +1,12 @@
 """Shared camera work for live games, player lock, and solo drills."""
 
 import math
-import random
 from functools import lru_cache
 
 import pygame as p
 
 from engine.rules import HITS, clamp, pci_radius
+from ui.motion import BAT_ORIGINS, NUMBERS, batter_pose, pitcher_pose
 from ui.style import (
     AQUA,
     ART,
@@ -42,25 +42,15 @@ SPOTS = {
 C = (640, 446)
 
 
-@lru_cache(3)
+@lru_cache(6)
 def sheet(name):
     return p.image.load(ART / "art" / (name + ".webp")).convert_alpha()
 
 
 @lru_cache(96)
 def pitcher(frame, color):
-    left, end = ((0, 510), (515, 978), (986, 1536))[frame]
-    src = sheet("pitch").subsurface(left, 0, end - left, 1024)
-    sprite = p.transform.smoothscale(src, (round((end - left) * 142 / 1024), 142))
-    # The warm shirt is more saturated than the leather or skin.
-    for y in range(18, 67):
-        for x in range(sprite.get_width()):
-            r, g, b, a = sprite.get_at((x, y))
-            if a and r > 62 and r > 1.7 * g and b < 0.23 * r:
-                sprite.set_at(
-                    (x, y), (*(min(255, round(c * r / 199 + g * 0.19)) for c in color), a)
-                )
-    return sprite
+    sprite = kit(frame, color, "delivery")
+    return p.transform.smoothscale(sprite, (144, 144))
 
 
 def jersey(club):
@@ -70,26 +60,28 @@ def jersey(club):
     return tuple(secondary if max(secondary) >= 135 and sum(secondary) < 650 else primary)
 
 
-@lru_cache(6)
-def fabric(frame):
-    """Split blue ink into shadow and tint channels once per source pose."""
-    cell = sheet("plate").subsurface((frame % 3 * 512, frame // 3 * 512, 512, 512)).copy()
+@lru_cache(18)
+def fabric(frame, atlas):
+    """Separate saturation from neutral highlights once per pose."""
+    cell = sheet(atlas).subsurface((frame % 3 * 512, frame // 3 * 512, 512, 512)).copy()
+    if atlas == "delivery" and frame == 4:
+        # The live pitch replaces the painted baseball on the release drawing.
+        cell.fill((0, 0, 0, 0), (149, 104, 49, 52))
     dye = p.Surface((512, 512))
-    if frame != 4:
-        for y in range((279, 277, 267, 346, 0, 258)[frame]):
+    if atlas != "plate" or frame != 4:
+        for y in range(348 if atlas == "plate" else 267):
             for x in range(512):
                 r, g, b, a = cell.get_at((x, y))
                 if a > 48 and b > max(r, g) + 16:
-                    # Keep white highlights, dark creases and golden edge lighting.
-                    value = min(255, round((b - r) * 1.38))
+                    value = min(255, round((b - r) * 1.5))
                     dye.set_at((x, y), (value,) * 3)
                     cell.set_at((x, y), (r, r, min(b, r + 8), a))
     return cell, dye
 
 
 @lru_cache(72)
-def kit(frame, color):
-    base, dye = fabric(frame)
+def kit(frame, color, atlas="plate"):
+    base, dye = fabric(frame, atlas)
     sprite = base.copy()
     layer = dye.copy()
     layer.fill(color, special_flags=p.BLEND_RGB_MULT)
@@ -97,57 +89,36 @@ def kit(frame, color):
     return sprite
 
 
+@lru_cache(1)
 def warm_up():
     art("diamond")
+    art("lights")
     sheet("defense")
-    for frame in range(6):
-        fabric(frame)
+    for i in range(6):
+        action_cell(i)
+    for atlas in ("hitter", "delivery", "plate"):
+        for frame in range(3 if atlas == "plate" else 0, 6):
+            fabric(frame, atlas)
 
 
-def clay(s, x, y, rx, ry, rng):
-    p.draw.ellipse(s, (123, 63, 42), (x - rx, y - ry + 4, 2 * rx, 2 * ry))
-    p.draw.ellipse(s, (181, 98, 54), (x - rx, y - ry, 2 * rx, 2 * ry))
-    p.draw.ellipse(s, (196, 114, 67), (x - rx * 0.96, y - ry * 0.9, 1.92 * rx, 1.8 * ry))
-    for _ in range(int(rx * 10)):
-        dx, dy = rng.uniform(-1, 1), rng.uniform(-1, 1)
-        if dx * dx + dy * dy < 0.95:
-            a = int(x + rx * dx)
-            b = int(y + ry * dy)
-            if 0 <= b < 720:
-                p.draw.line(
-                    s,
-                    rng.choice(((208, 129, 84), (171, 96, 60), (193, 108, 57))),
-                    (a, b),
-                    (a + rng.randint(1, 5), b),
-                )
+@lru_cache(12)
+def shadow(width, height):
+    surface = p.Surface((width, height), p.SRCALPHA)
+    for inset in range(6):
+        reach = surface.get_rect().inflate(-inset * width // 12, -inset * height // 7)
+        p.draw.ellipse(surface, (18, 12, 14, 28 + inset * 15), reach)
+    return surface
 
 
-@lru_cache(1)
-def stadium():
-    s = p.Surface((1280, 720)).convert()
-    s.blit(p.transform.smoothscale(art("harbor"), (1280, 588)), (0, -110))
-    s.blit(
-        p.transform.smoothscale(art("harbor").subsurface((0, 458, 1280, 262)), (1280, 458)),
-        (0, 262),
-    )
-    rng = random.Random(8)
-    p.draw.ellipse(s, (167, 84, 46), (-48, 310, 1376, 69))
-    p.draw.ellipse(s, (186, 102, 53), (-48, 312, 1376, 62))
-    clay(s, 640, 358, 132, 22, rng)
-    p.draw.rect(s, WHITE, (619, 347, 42, 4))
-    clay(s, 640, 733, 569, 232, rng)
-    for sign in (-1, 1):
-        p.draw.line(s, WHITE, (640, 607), (640 + sign * 640, 369), 4)
-        p.draw.lines(
-            s,
-            (239, 207, 162),
-            True,
-            [(640 + sign * x, y) for x, y in [(93, 543), (290, 543), (412, 701), (120, 701)]],
-            5,
-        )
-    p.draw.polygon(s, (117, 65, 46), [(560, 568), (720, 568), (720, 606), (640, 645), (560, 606)])
-    p.draw.polygon(s, WHITE, [(560, 564), (720, 564), (720, 602), (640, 640), (560, 602)])
-    return s
+@lru_cache(6)
+def action_cell(index):
+    # Ignore the sheet's two-pixel dividers and translucent background.
+    cell = sheet("paths").subsurface((index % 3 * 256 + 3, index // 3 * 256 + 3, 250, 250)).copy()
+    for y in range(250):
+        for x in range(250):
+            if cell.get_at((x, y)).a < 184:
+                cell.set_at((x, y), (0, 0, 0, 0))
+    return cell
 
 
 @lru_cache(200)
@@ -155,10 +126,14 @@ def uniform(frame, height, color, flip, rear=False):
     if rear or frame == 5:
         sprite = p.transform.smoothscale(kit(frame, color), (height, height))
         return p.transform.flip(sprite, flip, False) if flip else sprite
-    cell = sheet("defense").subsurface((frame % 3 * 512, frame // 3 * 512, 512, 512))
+    cell = (
+        action_cell(frame - 6)
+        if frame >= 6
+        else sheet("defense").subsurface((frame % 3 * 512, frame // 3 * 512, 512, 512))
+    )
     sprite = p.transform.smoothscale(cell, (height, height))
     # Recolor the saturated blue fabric only, preserving highlights and skin.
-    if frame < 4:
+    if frame < 4 or frame >= 6:
         for y in range(height):
             for x in range(height):
                 r, g, b, a = sprite.get_at((x, y))
@@ -193,13 +168,14 @@ def strike_grid():
 
 
 @lru_cache(96)
-def pci_graphic(radius):
+def pci_graphic(radius, scheme="CLASSIC"):
     """Outer contact boundary and inner barrel, drawn with supersampled edges."""
     w = radius * 2
     h = round(w * 0.68)
     canvas = p.Surface((2 * w + 28, 2 * h + 28), p.SRCALPHA)
     cx, cy = canvas.get_rect().center
-    for scale, col, width in ((1, AQUA, 3), (0.52, GOLD, 7)):
+    edge, core = {"CLASSIC": (AQUA, GOLD), "ICE": (WHITE, AQUA), "GOLD": (GOLD, GOLD)}[scheme]
+    for scale, col, width in ((1, edge, 4), (0.52, core, 7)):
         rx, ry = round(w * scale), round(h * scale)
         rect = p.Rect(cx - rx, cy - ry, rx * 2, ry * 2)
         for angle in (0, math.pi):
@@ -209,12 +185,12 @@ def pci_graphic(radius):
     for delta, size in ((-0.24, 6), (0, 10), (0.24, 6)):
         y = cy + round(delta * h)
         p.draw.circle(canvas, INK, (cx, y), size + 3)
-        p.draw.circle(canvas, GOLD, (cx, y), size)
+        p.draw.circle(canvas, core, (cx, y), size)
     return p.transform.smoothscale_by(canvas, 0.5)
 
 
-def bat_cursor(s, aim, contact=80, difficulty=1, power=False):
-    graphic = pci_graphic(round(pci_radius(contact, difficulty, power)))
+def bat_cursor(s, aim, contact=80, difficulty=1, power=False, protect=False, scheme="CLASSIC"):
+    graphic = pci_graphic(round(pci_radius(contact, difficulty, power, protect)), scheme)
     s.blit(graphic, graphic.get_rect(center=V(C) + aim))
 
 
@@ -237,10 +213,8 @@ def ball(s, pos, r=10):
 
 @lru_cache(40)
 def uniform_batter(frame, left, number, primary, trim):
-    sprite = p.transform.flip(kit(frame, trim), left, False)
-    x, y, w, h, angle = ((218, 197, 37, 47, -17), (191, 185, 42, 49, -6), (270, 178, 55, 56, -8))[
-        frame
-    ]
+    sprite = p.transform.flip(kit(frame, trim, "hitter"), left, False)
+    x, y, w, h, angle = NUMBERS[frame]
     if left:
         x, angle = 512 - x, -angle
     # Print directly on the fabric, after reflection, with contrasting piping.
@@ -275,35 +249,38 @@ def plate(
     contact=80,
     difficulty=1,
     power=False,
+    protect=False,
+    scheme="CLASSIC",
+    venue="lights",
 ):
-    s.blit(stadium(), (0, 0))
+    s.blit(art(venue), (0, 0))
     for x, y, sc in (
-        (469, 318, 0.72),
-        (829, 318, 0.72),
-        (180, 348, 0.93),
-        (1140, 348, 0.93),
-        (355, 291, 0.5),
-        (980, 291, 0.5),
+        (460, 347, 0.76),
+        (821, 347, 0.76),
+        (130, 369, 0.97),
+        (1150, 369, 0.97),
+        (324, 335, 0.48),
+        (962, 335, 0.48),
+        (666, 333, 0.41),
     ):
         figure(s, 0, x, y, 56 * sc, club)
-    mound = pitcher(2 if pct >= 0 or wind > 0.77 else int(wind > 0.11), jersey(club))
-    s.blit(mound, mound.get_rect(midbottom=(640, 358)))
+    arm = pitcher_pose(wind, pct)
+    mound = pitcher(arm, jersey(club))
+    s.blit(shadow(95, 13), (592, 363))
+    s.blit(mound, mound.get_rect(midbottom=(640, 372)))
     batting_club = batting_club or {"primary": NAVY, "secondary": FIRE}
+    pose = batter_pose(pct, swing)
     hitter = uniform_batter(
-        2 if swing > 0.66 else int(swing > 0),
-        left,
-        number,
-        tuple(batting_club["primary"]),
-        jersey(batting_club),
+        pose, left, number, tuple(batting_club["primary"]), jersey(batting_club)
     )
-    center = 939 if left else 349
-    # Step toward the plate through contact.
-    stride = round(48 * min(1, swing * 4))
-    center += -stride if left else stride
-    p.draw.ellipse(s, (114, 70, 47), (center - 145, 621, 277, 28))
-    s.blit(hitter, hitter.get_rect(midbottom=(center, 659)))
-    figure(s, 3, 640, 829, 316, club, rear=True)
-    figure(s, 4, 730 if not left else 550, 875, 291, rear=True)
+    start = BAT_ORIGINS[pose]
+    if left:
+        start = 1280 - 512 - start
+    ground = 648 if pose < 3 else 654
+    s.blit(shadow(327, 32), (759 if left else 194, ground - 17))
+    s.blit(hitter, (start, ground - 495))
+    figure(s, 3, 675 if not left else 605, 877, 322, club, rear=True)
+    figure(s, 4, 770 if not left else 510, 904, 291, rear=True)
     if show_zone:
         zone = p.Rect(568, 354, 144, 184)
         overlay = strike_grid()
@@ -318,7 +295,7 @@ def plate(
                 p.draw.line(s, WHITE, (x + d * 11, y), (x + d * 26, y), 2)
                 p.draw.line(s, WHITE, (x, y + d * 11), (x, y + d * 26), 2)
         else:
-            bat_cursor(s, cursor, contact, difficulty, power)
+            bat_cursor(s, cursor, contact, difficulty, power, protect, scheme)
     if target and pct >= 0:
         t = clamp(pct, 0, 1)
         if guide:
@@ -423,7 +400,14 @@ def overhead(
             if offset > 3
             else 0
         )
-        figure(s, frame, pos.x, pos.y, round((43 + pos.y * 0.041) / 4) * 4, club, end.x < pos.x)
+        facing_left = end.x < pos.x
+        if throw is not None and k == controlled:
+            frame, facing_left = 11, BASES[1].x < pos.x
+        elif frame == 2 and flight and flight.roller:
+            frame = 10
+        elif frame == 1 and int(t * 18) % 2:
+            frame = 9
+        figure(s, frame, pos.x, pos.y, round((43 + pos.y * 0.041) / 4) * 4, club, facing_left)
     if moves is None:
         moves = [
             (i, min(4, i + HITS.get(kind, 0)), False)
@@ -438,7 +422,10 @@ def overhead(
         leg = start_base + progress * (destination - start_base)
         i = min(int(leg), 3)
         pos = BASES[i].lerp(BASES[i + 1], leg - i)
-        figure(s, 5, pos.x - 12, pos.y, 60, batting_club, i in (1, 2))
+        frame = (
+            (6, 7, 8, 7)[int(leg * 32) % 4] if destination != start_base and 0 < progress < 1 else 5
+        )
+        figure(s, frame, pos.x - 12, pos.y, 60, batting_club, i in (1, 2))
     if flight is not None:
         elapsed = t * flight.field_time
         ground, height = project(flight, elapsed)

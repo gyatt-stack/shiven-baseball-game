@@ -1,6 +1,7 @@
 """Pitch-by-pitch controller for ranked rosters, local duels and practice."""
 
 import random
+from dataclasses import replace
 
 import pygame as p
 
@@ -9,6 +10,7 @@ from engine.flight import BattedBall, contact, extra_bases
 from engine.rules import HITS, PITCHES, Match, clamp, computer, make_pitch, swing
 from ui import ballpark as park
 from ui import style as ui
+from ui.motion import FINISH, TO_CONTACT, WINDUP
 
 PITCH_BOXES = [p.Rect(986, 161 + i * 38, 256, 33) for i in range(4)]
 
@@ -21,7 +23,9 @@ class Gameplay:
         d = setup if setup is not None else game.gamedata
         self.mode = d["mode"]
         self.skill = d["difficulty"]
-        self.solo = self.mode in ("DERBY", "PRACTICE", "CHALLENGE")
+        self.venue = "lights"
+        self.playoffs = self.mode == "CUP"
+        self.solo = self.mode in ("DERBY", "PRACTICE", "CHALLENGE", "CAGE")
         self.two = self.mode == "VERSUS"
         self.practice_pitch = False
         self.m = Match(
@@ -57,8 +61,10 @@ class Gameplay:
         self.exit_velocity = 0
         self.message = ""
         self.pitch = None
-        self.power = False
+        self.power = self.protect = False
+        self.finish_time = 0
         self.held = None
+        self.release = None
         self.batting = not self.practice_pitch if self.solo else self.m.side == 0
         if self.mode == "PRACTICE":
             self.m.side = int(self.practice_pitch)
@@ -149,14 +155,27 @@ class Gameplay:
         self.clock = 0
         if self.pitching:
             self.held = (self.kind, self.target.copy())
-        self.game.sound("whoosh")
 
-    def act(self, power=False):
+    def act(self, power=False, protect=False):
         if self.state == "READY":
             self.throw()
+        elif self.state == "WINDUP" and self.pitching and self.release is None:
+            # Optional second tap. Reduce or amplify the error already sampled
+            # from pitch type, pitcher control and fatigue. No extra RNG draw.
+            self.release = self.clock / WINDUP
+            miss = min(1.0, abs(self.release - 0.72) / 0.28)
+            scale = 0.42 + miss * 1.18
+            x, y = self.held[1]
+            self.pitch = replace(
+                self.pitch,
+                x=clamp(x + (self.pitch.x - x) * scale, -155, 155),
+                y=clamp(y + (self.pitch.y - y) * scale, -155, 155),
+            )
         elif self.state == "PITCH" and self.attack and self.motion <= 0:
             self.motion = 0.001
             self.power = power
+            self.protect = protect and not power
+            self.game.sound("whoosh")
         elif self.state == "DEFENSE":
             self.fly.dive_for_ball()
         elif self.state == "RESULT":
@@ -193,6 +212,7 @@ class Gameplay:
                     self.skill,
                     self.power,
                     live=True,
+                    protect=self.protect,
                 )
                 self.feedback = (
                     ("EARLY" if err < -0.105 else "LATE" if err > 0.105 else "ON TIME")
@@ -224,6 +244,8 @@ class Gameplay:
                 "PREDICTABLE" if repeat >= 2 else ("IN THE ZONE" if pitch.inside else "OUTSIDE")
             )
             self.last_zone = (self.last_zone + [self.held])[-3:]
+            if result in ("CONTACT", "FLY OUT", "FOUL"):
+                self.motion = TO_CONTACT
         self.count += 1
         depth = None
         if result in ("CONTACT", "FLY OUT"):
@@ -259,7 +281,9 @@ class Gameplay:
                 f"   /   {self.exit_velocity} MPH   /   {flight.launch:.0f}°   /   {ft} FT"
             )
             self.contacts += 1
-            self.game.sound("bat_crack")
+            self.game.audio.impact(q)
+            if self.motion:
+                self.finish_time = FINISH
             if (
                 self.mode in ("QUICK", "SEASON", "CUP")
                 and not self.attack
@@ -290,13 +314,17 @@ class Gameplay:
         self.clock = 0
         self.state = "RESULT"
         if result in ("BALL", "FOUL", "STRIKE"):
+            if result != "FOUL":
+                self.game.sound("glove_pop")
+            if not self.solo and m.last in ("WALK", "STRIKEOUT"):
+                self.reaction(m.last)
             self.game.sound(
                 {
                     "STRIKEOUT": "strike_three_call",
                     "STRIKE": "strike_call",
                     "BALL": "ball_call",
                     "WALK": "walk_call",
-                    "FOUL": "bat_crack",
+                    "FOUL": "foul_tip",
                 }.get(m.last if not self.solo else result, "glove_pop")
             )
             return
@@ -309,8 +337,12 @@ class Gameplay:
         self.replay = (end, play, None if self.solo else m.moves)
         self.state = "FIELD"
         self.duration = clamp(flight.field_time * 0.68, 1.25, 3.8)
-        if result in HITS:
-            self.game.sound("cheer")
+        self.reaction(play)
+
+    def reaction(self, play):
+        m = self.m
+        walkoff = not self.solo and m.done and self.viewside == 1 and m.last_scored > 0
+        self.game.audio.react(play, dramatic=walkoff, playoffs=self.playoffs)
 
     def move(self, keys, dt):
         for vec, buttons, active in [
@@ -334,8 +366,17 @@ class Gameplay:
     def update(self, dt):
         if self.paused or self.done:
             return
+        if self.state in ("DEFENSE", "FIELD") and self.finish_time > 0:
+            used = min(dt, self.finish_time)
+            self.finish_time -= used
+            dt -= used
+            if dt <= 0:
+                return
         if self.state == "DEFENSE":
+            previous = self.fly.phase
             caught = self.fly.update(dt, p.key.get_pressed())
+            if self.fly.phase != previous:
+                self.game.sound("whoosh" if self.fly.phase == "THROW" else "glove_pop")
             if caught is not None:
                 if caught:
                     result = (
@@ -366,19 +407,21 @@ class Gameplay:
                 if self.m.last_scored:
                     self.message += f"    +{self.m.last_scored}"
                 self.game.sound("glove_pop" if caught else "safe_call")
+                self.reaction(self.m.last)
                 self.state = "RESULT"
                 self.clock = 0
             return
         if self.state in ("READY", "WINDUP", "PITCH"):
             self.move(p.key.get_pressed(), dt)
         self.clock += dt
-        if self.state == "WINDUP" and self.clock >= 0.44:
+        if self.state == "WINDUP" and self.clock >= WINDUP:
+            self.game.sound("whoosh")
             self.state = "PITCH"
             self.clock = 0
         elif self.state == "PITCH":
             if self.motion:
                 self.motion += dt
-                if self.motion >= 0.085:
+                if self.motion >= TO_CONTACT:
                     self.resolve()
             elif self.clock >= self.pitch.seconds + 0.09:
                 self.resolve()
@@ -395,9 +438,34 @@ class Gameplay:
                 )
             self.end_flight()
 
+    def swing_progress(self):
+        if not self.motion:
+            return 0
+        if self.state == "RESULT":
+            return 1 + self.clock / TO_CONTACT if self.clock < 0.4 else 0
+        return self.motion / TO_CONTACT
+
     def draw(self, s):
         m = self.m
-        if self.state == "DEFENSE":
+        if self.state in ("FIELD", "DEFENSE") and self.finish_time > 0:
+            # Let the barrel finish across the plate before cutting to the field.
+            park.plate(
+                s,
+                self.aim,
+                pct=1,
+                swing=1 + (FINISH - self.finish_time) / TO_CONTACT,
+                show_zone=False,
+                pitching=True,
+                club=m.teams[1 - self.viewside],
+                batting_club=m.teams[self.viewside],
+                number=self.number,
+                left=self.hitter.get("bats") == "L",
+                venue=self.venue,
+            )
+            park.instructions(
+                s, self.feedback, "GET READY" if self.state == "DEFENSE" else "SPACE   Skip"
+            )
+        elif self.state == "DEFENSE":
             self.fly.draw(s, m.bases, m.teams[0], m.teams[1])
         elif self.state in ("FIELD", "REPLAY"):
             end, result, moves = self.replay
@@ -428,8 +496,8 @@ class Gameplay:
                 self.target if show_target else self.aim,
                 self.pitch,
                 pct,
-                self.clock / 0.44 if self.state == "WINDUP" else 0,
-                min(1, self.motion / 0.085),
+                self.clock / WINDUP if self.state == "WINDUP" else 0,
+                self.swing_progress(),
                 self.game.profile["guide"] and not self.two,
                 show_target,
                 club=m.teams[1 - self.viewside],
@@ -438,16 +506,36 @@ class Gameplay:
                 contact=self.hitter["contact"],
                 difficulty=self.skill,
                 power=self.power,
+                protect=self.protect,
+                scheme=self.game.profile["pci"],
+                venue=self.venue,
                 left=self.hitter.get("bats") == "L",
             )
             if self.two and show_target:
-                park.bat_cursor(s, self.aim, self.hitter["contact"], self.skill, self.power)
+                park.bat_cursor(
+                    s,
+                    self.aim,
+                    self.hitter["contact"],
+                    self.skill,
+                    self.power,
+                    self.protect,
+                    self.game.profile["pci"],
+                )
             card = 27 if self.hitter.get("bats") == "L" else 930
             if self.attack and self.state == "READY" and not self.two:
                 ui.panel(s, (card, 446, 323, 70), ui.INK)
                 ui.text(s, "PCI", card + 18, 467, 18, ui.AQUA)
                 ui.text(s, "PLATE COVERAGE", card + 65, 467, 17, ui.WHITE)
-                ui.text(s, "Center the gold dots on the pitch", card + 18, 494, 18, ui.GOLD)
+                ui.text(s, "Line up the dots with the ball", card + 18, 494, 18, ui.GOLD)
+            if self.pitching and self.state in ("READY", "WINDUP") and self.mode != "CAGE":
+                ui.panel(s, (977, 322, 276, 76), ui.INK)
+                key = "ENTER" if self.two else "SPACE"
+                ui.text(s, f"{key} AGAIN    /    RELEASE", 994, 344, 18, ui.WHITE)
+                ui.meter(s, 995, 369, 240, 100, color=ui.LINE, h=8)
+                p.draw.rect(s, ui.AQUA, (1140, 369, 56, 8))
+                cursor = self.clock / WINDUP if self.release is None else self.release
+                if self.state == "WINDUP":
+                    p.draw.rect(s, ui.GOLD, (993 + round(240 * cursor), 363, 5, 20))
             if self.state == "RESULT":
                 park.callout(s, self.message, self.feedback)
                 if self.timing is not None:
@@ -478,7 +566,11 @@ class Gameplay:
                     "SPACE   "
                     + (
                         "Finish"
-                        if m.done or self.mode in ("DERBY", "CHALLENGE") and self.count >= 10
+                        if m.done
+                        or self.mode in ("DERBY", "CHALLENGE")
+                        and self.count >= 10
+                        or self.mode == "CAGE"
+                        and self.count >= self.total
                         else "Continue"
                     ),
                 )
@@ -491,7 +583,7 @@ class Gameplay:
                     help_line = (
                         "WASD   Move PCI      SPACE   "
                         + ("Start pitch" if self.state == "READY" else "Swing")
-                        + "      X   Power swing"
+                        + "      C   Contact      X   Power"
                     )
                 else:
                     help_line = "WASD   Aim      1–4   Choose pitch      SPACE   Throw"

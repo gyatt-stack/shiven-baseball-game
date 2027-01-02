@@ -4,6 +4,8 @@ Shiven’s baseball game for Python and pygame-ce. Take the Seattle Sea Dragons 
 
 ![The main menu with Shiven Storm at Dragon Harbor Park](docs/home.webp)
 
+[Watch a four-second swing with game audio](docs/swing.mp4) · [Road to the Legends test report](docs/LEGENDS.md) · [Concept art](docs/ART.md)
+
 ## Play in GitHub Codespaces
 
 Close any running game. In a new terminal at the project root, run
@@ -45,9 +47,10 @@ The plate coverage indicator (PCI) follows the mouse or WASD. The turquoise arcs
 | Situation | Controls |
 | --- | --- |
 | Batting | Press Space to start a pitch. Move the gold cursor with WASD, arrows or the mouse. Swing with Space just before the ball reaches the plate, or take the pitch. |
+| Contact swing | Press C during the pitch. The PCI and timing window grow, with less speed off the bat. |
 | Power swing | Press X during the pitch. More power comes with a smaller timing window. |
 | Baserunning | Press B before the pitch to try stealing second with a runner on first and second open. Other advances are automatic. |
-| Pitching | Select 1 fastball, 2 slider, 3 changeup or 4 curve. Aim and press Space to throw. Repeated locations get easier to hit. |
+| Pitching | Select 1 fastball, 2 slider, 3 changeup or 4 curve. Aim and press Space to throw. For extra control, tap Space again while the release marker is in the teal band. An early or late tap can hurt accuracy. Repeated locations get easier to hit. |
 | Fly ball | Move the highlighted player to the gold ring. Hold Shift to sprint. Press Space late for extra reach. Turn off Manual Fielding in Settings to automate defense. |
 | Ground ball | Move to the gold ring and press **1** to queue a throw to first. You can also press **Space** after fielding. The red meter shows the runner’s progress. |
 | After contact | Space skips the flight. On the result screen press R for a slow replay when offered, or Space to continue. |
@@ -59,18 +62,22 @@ Extra innings start with a runner on second. Starters are relieved after finishi
 ![Fielding a grounder](docs/grounder.webp)
 ![Throwing across the diamond](docs/throw.webp)
 
-## Career • Road to the Majors
+## Sound and PCI
+
+Open **Settings** and press **Tab**. Use W/S to select a row and A/D to adjust master volume, music, effects, crowd, calls or PCI colors. **All Audio** on the first page mutes the game. Local speakers are required for sound. The Codespaces desktop shows the game without its audio.
+
+## Career • Road to the Legends
 
 ![Career dashboard for a new two-way player](docs/career-hub.webp)
 
-Pick one of three slots. Choose a position player, starting pitcher, or two-way player. On scheduled starts, choose key appearances or pitch until relieved. Player lock advances through teammates’ appearances. On a steal prompt, press S to go or Enter to hold.
+Pick one of three slots. Choose a position player, starting pitcher, or two-way player. Press Tab during creation to switch batting sides. On scheduled starts, choose key appearances or pitch until relieved. Player lock advances through teammates’ appearances. On a steal prompt, press S to go or Enter to hold.
 
 1. Play four high school games and two qualifiers. A win in either qualifier earns a place in the ten-round Diamond 1250 knockout tournament.
-2. On signing day, enter the draft or accept a five-game college scholarship. Missing the tournament or getting knocked out still leads to signing day.
+2. On signing day, enter the draft or accept a five-game college scholarship. Cascadia grants two training tokens, or three at 60 interest. At 30 interest, Summit State also offers a place and adds six draft stock, capped at 100. Missing the tournament or getting knocked out still leads to signing day.
 3. Average two impact points per game to earn each promotion through A, AA and AAA. Hits, walks, runs batted in, steals, catches, pitching outs, strikeouts and wins contribute.
 4. Win seven of twelve big-league games for a best-of-three title series. Re-sign or switch clubs in the offseason.
 
-Spend training tokens in **Upgrades**. Every 100 XP earns a token. Practice or recover once between games. A completed game saves its actual box score totals. Leaving an unfinished game discards that game’s stats.
+Spend training tokens in **Upgrades**. Every 100 XP earns a token. Practice or recover once between games. In **Practice → Batting Cage**, Enter does the quick workout. **C** starts a five-pitch drill. Hit three fair balls for 15 extra XP. Press Space to move through each result and finish the session. Esc cancels without using the workout. A completed game saves its actual box score totals. Leaving an unfinished game discards that game’s stats.
 
 ![A controlled center fielder tracking a fly ball under the stadium lights](docs/defense.webp)
 
@@ -83,7 +90,7 @@ Spend training tokens in **Upgrades**. Every 100 XP earns a token. Practice or r
 | Manager | Play a separate 162-game run. Use L then B to substitute a reserve. In the dugout, choose an approach for each batter, try a steal, or call the bullpen. Manager games last nine innings plus extras. |
 | Home Run Derby | Choose a club with A/D and any starter with W/S. Hit ten pitches for total home run distance. |
 | Practice | Choose a hitter. Use 1–4 to repeat a pitch type and Tab to switch between hitting and pitching. |
-| Local VS | Share one keyboard. Player 1 bats first. The batter uses WASD and Space or X. The pitcher uses arrows, 1–4 and Enter. Swap controls each half inning. |
+| Local VS | Share one keyboard. Player 1 bats first. The batter uses WASD and Space, C or X. The pitcher uses arrows, 1–4 and Enter. Tap Enter again during the windup for manual release. Swap controls each half inning. |
 | Friend Challenge | Leave the code blank to start. Send the resulting eight digits to a friend for the same ten pitches and a distance to beat. This works offline, with no live network play or score verification. |
 | Player Packs | Earn credits by finishing games and derbies. Each pack adds three different hitters to your local collection of 270. |
 
@@ -111,7 +118,7 @@ The tests use disposable saves and dummy SDL video and audio. The [review guide]
 
 ## Art and credits
 
-The cover, two ballpark views and batter and pitcher poses are original AI-generated illustrations for this game. The game renders the strike zone, baseball, fielders, movement and score overlays in pygame. Sound effects and umpire calls come from the original project.
+The cover, ballparks, character sheets and concept paintings are original AI-generated illustrations for this game. Pygame renders the zone, ball, movement, jersey numbers and scoreboard. New original audio includes the menu instrumental, three bat contacts, crowd loop and celebration. Umpire calls and several short effects come from the existing project. See [art notes](docs/ART.md) for sources and which images are interactive.
 
 - [Tabler Icons](https://github.com/tabler/tabler-icons) under the [MIT license](assets/icons/LICENSE)
 - [Barlow Condensed](https://github.com/google/fonts/tree/main/ofl/barlowcondensed) under the [SIL Open Font License](assets/fonts/barlowcondensed-OFL.txt)

@@ -53,13 +53,48 @@ def offers(d):
     return [available[offset + step] for step in (0, 10, 20)]
 
 
+RECRUIT_THRESHOLD = 30
+COLLEGES = [
+    dict(
+        abbr="UNI",
+        city="Cascadia University",
+        name="Herons",
+        primary=(35, 36, 96),
+        secondary=(255, 185, 50),
+    ),
+    dict(
+        abbr="SUM", city="Summit State", name="Foxes", primary=(62, 21, 45), secondary=(222, 55, 73)
+    ),
+]
+
+
+def college(d):
+    return next((team for team in COLLEGES if team["abbr"] == d.get("campus")), COLLEGES[0])
+
+
+def signing_options(d):
+    tokens = 2 + int(d["college_interest"] >= 60)
+    options = ["ENTER THE DRAFT", f"CASCADIA   /   +{tokens} TRAINING TOKENS"]
+    if d["college_interest"] >= RECRUIT_THRESHOLD:
+        options.append("SUMMIT STATE   /   +6 DRAFT STOCK")
+    return options
+
+
 def decide(d, choice):
     phase = d["career_phase"]
-    if phase == "DECISION" and choice == 1:
+    if phase == "DECISION" and choice:
+        if choice not in range(1, len(signing_options(d))):
+            raise ValueError("Scholarship not offered")
+        team = COLLEGES[choice - 1]
+        d["campus"] = team["abbr"]
+        d["school"] = team["city"] + " " + team["name"]
         enter(d, "COLLEGE")
-        d["school"] = "Cascadia University Herons"
-        d["tokens"] += 2 + int(d["college_interest"] >= 60)
-        notice(d, "Cascadia offered a scholarship. Spend your training tokens before opening day.")
+        if choice == 1:
+            d["tokens"] += 2 + int(d["college_interest"] >= 60)
+            notice(d, "Cascadia awarded training tokens. Spend them before opening day.")
+        else:
+            d["draft_stock"] = min(100, d["draft_stock"] + 6)
+            notice(d, "Summit State put you on the scouts’ watchlist. Draft stock increased.")
     elif phase in ("DECISION", "DRAFT"):
         draft(d)
     elif phase == "OFFSEASON":

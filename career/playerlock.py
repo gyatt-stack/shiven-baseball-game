@@ -4,7 +4,8 @@ import random
 
 import pygame as p
 
-from career.progression import LEVELS
+from career.cage import venue_for
+from career.progression import LEVELS, college
 from data.players import gethitters
 from data.teams import getrankedteams, getteam
 from engine.fielding import FlyBall
@@ -60,14 +61,8 @@ class PlayerLock(Gameplay):
         d1 = dict(team)
         if d["career_phase"] not in (*LEVELS, "POSTSEASON"):
             if d["career_phase"] == "COLLEGE":
-                d1.update(
-                    abbr="UNI",
-                    city="Cascadia University",
-                    name="Herons",
-                    fullname="Cascadia University Herons",
-                    primary=(35, 36, 96),
-                    secondary=(255, 185, 50),
-                )
+                d1.update(college(d))
+                d1["fullname"] = d1["city"] + " " + d1["name"]
             else:
                 d1.update(
                     abbr="RAV",
@@ -84,6 +79,7 @@ class PlayerLock(Gameplay):
                 line[0],
                 name=self.name,
                 number=d["number"],
+                bats=d["bats"],
                 position=self.field_pos,
                 contact=ratings["CON"] - penalty,
                 power=ratings["POW"] - penalty,
@@ -101,6 +97,8 @@ class PlayerLock(Gameplay):
         if self.bats:
             d1["defense"] = clamp(d1["defense"] + round((ratings["ARM"] - 75) * 0.16), 35, 99)
         phase = d["career_phase"]
+        self.venue = venue_for(phase)
+        self.playoffs = phase in ("POSTSEASON", "DIAMOND1250")
         gap = {
             "REGULAR": 23,
             "QUALIFIER": 21,
@@ -199,7 +197,7 @@ class PlayerLock(Gameplay):
         if not self.batting and len(self.m.history) != count:
             self.throws.add(inning)
 
-    def act(self, power=False):
+    def act(self, power=False, protect=False):
         if self.state == "RESULT":
             self.seek()
         elif self.state == "DEFENSE":
@@ -207,7 +205,7 @@ class PlayerLock(Gameplay):
         elif self.state == "STEAL":
             self.attempt_run(False)
         else:
-            super().act(power)
+            super().act(power, protect)
 
     def attempt_run(self, go):
         m = self.m
@@ -277,8 +275,8 @@ class PlayerLock(Gameplay):
         elif k == p.K_r and self.state == "RESULT" and self.replay and self.exit_velocity:
             self.state = "REPLAY"
             self.clock = 0
-        elif k in u.OK or k == p.K_x:
-            self.act(k == p.K_x)
+        elif k in u.OK or (self.state == "PITCH" and k in (p.K_x, p.K_c)):
+            self.act(k == p.K_x, k == p.K_c)
         elif self.state == "READY" and p.K_1 <= k <= p.K_4:
             self.kind = k - p.K_1
 

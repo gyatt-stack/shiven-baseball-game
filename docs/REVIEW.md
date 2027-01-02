@@ -2,6 +2,8 @@
 
 Start with [the recovered demo](https://github.com/gyatt-stack/shiven-baseball-game/tree/74b52c50a98919faff9f593da77595cccdedf83a) as the comparison point. The current entry point is [main.py](../main.py). See the [round two checks](ROUND2.md) for the changes since `7b2ab7b`. Unused starter modules remain available in Git history.
 
+For the next review, compare the live game with [67dd53f](https://github.com/gyatt-stack/shiven-baseball-game/tree/67dd53f58608bd2a0982bd6d5c5f2ab8a1811d55). See [Road to the Legends](LEGENDS.md) for the exact scenarios, actual captures and limitations. Treat every scene in [concepts](concepts) as design material. Please separate verified improvements, partial work, untested claims, remaining defects and new regressions.
+
 ## Where to look
 
 | Behavior | Active code |
@@ -10,6 +12,9 @@ Start with [the recovered demo](https://github.com/gyatt-stack/shiven-baseball-g
 | Counts, contact, runners, scoring, substitutions and simulation | [Match](../engine/rules.py) |
 | Timing windows, pitch flight, replay and live defense | [Gameplay](../engine/gameplay.py), [FlyBall](../engine/fielding.py), [ballpark renderer](../ui/ballpark.py) |
 | Pause, simulation, box score and rewards | [Quick Play](../screens/quickplay.py), [box score](../screens/boxscore.py) |
+| Audio events, channel gain and mute | [Audio](../engine/audio.py), [Settings](../screens/clubhouse.py) |
+| Sprite timing and bat registration | [Motion](../ui/motion.py), [renderer](../ui/ballpark.py) |
+| Five-pitch drill | [Cage](../career/cage.py), [integration tests](../tests/test_legends.py) |
 | Career slots, player creation and training | [Career screen](../screens/careermode.py), [storage](../data/storage.py) |
 | Personal appearances, stats, draft and call-ups | [PlayerLock](../career/playerlock.py), [progression](../career/progression.py) |
 | Seasons, bracket and strategy | [schedule](../data/schedules.py), [league screen](../screens/league.py), [Manager](../engine/manager.py) |

@@ -85,20 +85,31 @@ def batted_ball(rng, quality, power=80, defense=80):
     return rng.choices(["SINGLE", "DOUBLE", "TRIPLE"], [92 - 29 * q, 7 + 27 * q, 1 + 2 * q])[0]
 
 
-def pci_radius(contact, difficulty, power=False):
+def pci_radius(contact, difficulty, power=False, protect=False):
     """Semi-major axis of the contact envelope at ideal swing timing."""
-    return max(24, (124, 103, 89, 77)[difficulty] * (0.69 if power else 1) + (contact - 80) * 0.82)
+    size = 0.69 if power else 1.18 if protect else 1
+    return max(24, (124, 103, 89, 77)[difficulty] * size + (contact - 80) * 0.82)
 
 
 def swing(
-    rng, timing, distance, hitter, defense, difficulty=1, power=False, derby=False, *, live=False
+    rng,
+    timing,
+    distance,
+    hitter,
+    defense,
+    difficulty=1,
+    power=False,
+    derby=False,
+    *,
+    live=False,
+    protect=False,
 ):
-    window = (0.28, 0.235, 0.195, 0.16)[difficulty] * (0.66 if power else 1)
-    radius = pci_radius(hitter["contact"], difficulty, power)
+    window = (0.28, 0.235, 0.195, 0.16)[difficulty] * (0.66 if power else 1.15 if protect else 1)
+    radius = pci_radius(hitter["contact"], difficulty, power, protect)
     error = ((timing / window) ** 2 + (distance / radius) ** 2) ** 0.5
     if error > 1.18:
         return "STRIKE", 0
-    q = clamp(1 - 0.68 * error + (0.045 if power else 0), 0, 1)
+    q = clamp(1 - 0.68 * error + (0.045 if power else -0.14 if protect else 0), 0, 1)
     if error > 1 or (error > 0.5 and rng.random() < 0.48 * error):
         return "FOUL", q
     if live:
