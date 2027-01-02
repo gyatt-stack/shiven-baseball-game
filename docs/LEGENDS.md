@@ -36,6 +36,8 @@ The last command needs FFmpeg, libx264 and SDL disk audio. It records 240 frames
 
 Local Linux runs on Python 3.12 and 3.13 passed 86 tests each, with zero failures or errors. The 12 supplied round-two cases also passed as a standalone suite. The new suite adds 14 cases. A fast scene switch initially left music playing under the crowd. Recording the mix exposed it. Loop entry now starts immediately and a regression test checks both directions after 450 ms.
 
+The initial [Windows jobs at d4048e6](https://github.com/gyatt-stack/shiven-baseball-game/actions/runs/53231085809) exposed two portability problems. SDL kept a malformed audio file locked after a failed decode. The loader now closes the disk file before decoding in memory. The test deletes the file immediately with the mixer still running. The career round-trip test also used the system text encoding when comparing the save to the reloaded slot. It now uses UTF-8 like the existing save reader. See the [latest checks](https://github.com/gyatt-stack/shiven-baseball-game/actions/workflows/game.yml) for results by commit.
+
 ### Rendering measurement
 
 [Measurement script](../tests/measure_presentation.py), Linux, pygame-ce 2.5.9, 1280 × 720 canvas scaled to a dummy 1024 × 576 display. Each scene gets 60 warm-up draws followed by 600 measured draws. The 16.67 ms column counts draws over a 60 Hz frame budget.
@@ -77,4 +79,4 @@ A finished match feeds [progression](../career/progression.py) once. It accumula
 
 ### Untested and known limitations
 
-The browser password prompt, interactive Windows controls, speaker mix, network latency, perceived smoothness, long-run competitive balance and live gameplay at 60 FPS remain unverified. The earlier Codespace result covers the launcher and interrupt path only. No new score is assigned. No additional regression was observed in the automated checks. The test suite cannot establish the absence of defects.
+The browser password prompt, interactive Windows controls, speaker mix, network latency, perceived smoothness, long-run competitive balance and live gameplay at 60 FPS remain unverified. The earlier Codespace result covers the launcher and interrupt path only. No new score is assigned. The test suite cannot establish the absence of defects.

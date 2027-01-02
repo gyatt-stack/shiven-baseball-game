@@ -87,8 +87,12 @@ class AudioMix(Base):
             a = Audio(self.g.profile)
             a.scene(True)
             self.assertFalse(a.play("crowd"))
-        (self.root / "noise.ogg").write_bytes(b"invalid")
-        self.assertFalse(Audio(self.g.profile, self.root).play("noise"))
+        bad = self.root / "noise.ogg"
+        bad.write_bytes(b"invalid")
+        audio = Audio(self.g.profile, self.root)
+        self.assertNotIn("noise", audio.sounds)
+        self.assertFalse(audio.play("noise"))
+        bad.unlink()  # Must be replaceable even while the mixer is alive on Windows.
 
     def test_mixer_and_pci_settings_survive_relaunch(self):
         self.g.profile["sound"] = True
@@ -269,7 +273,7 @@ class Career(Base):
                 seen.add(c.session.venue)
                 prog.advance(d, True, 3)
             self.assertTrue(c.save())
-            old = json.loads(self.slots[0].read_text())
+            old = json.loads(self.slots[0].read_text(encoding="utf-8"))
             c.refresh_slots()
             c.load_slot(0)
             self.assertEqual(c.career, old)

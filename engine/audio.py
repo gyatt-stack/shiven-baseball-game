@@ -1,5 +1,6 @@
 """One mixer for all modes. Scenes own loops and game events own one-shots."""
 
+from io import BytesIO
 from pathlib import Path
 
 import pygame as p
@@ -36,7 +37,10 @@ class Audio:
             for path in directory.iterdir():
                 if path.suffix in (".wav", ".ogg"):
                     try:
-                        self.sounds[path.stem] = p.mixer.Sound(str(path))
+                        # A failed SDL decode can leave a file locked on Windows.
+                        # Close the OS handle before passing encoded data to the mixer.
+                        with BytesIO(path.read_bytes()) as stream:
+                            self.sounds[path.stem] = p.mixer.Sound(file=stream)
                     except (p.error, OSError):
                         continue
         except (p.error, OSError):
